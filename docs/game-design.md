@@ -268,9 +268,9 @@ Prestige alone risks becoming a number that only the top 100 care about. These g
 | C. Infamy track | Predators | A separate score for bandits and hunters, with its own leaderboard and cosmetics. Being a famous villain is a goal. |
 | D. Sanctuary showcase | Builders, collectors | Sanctuaries can be visited by invitation and rated. Rare trophies from hard feats can only be displayed there. |
 | E. Feat trophies | Achievers | Unique cosmetics for specific feats, such as delivering cargo across the whole map or killing a top-tier boss. Cannot be bought with Prestige. |
-| F. Territory or routes | Organizations | Groups claim outposts or trade routes and earn a cut of quests there. This is a big addition and changes the vision, so it needs Remy's call. |
+| F. Territory or routes | Organizations | Groups claim outposts or trade routes and earn a cut of quests there. Rejected (decided): the world stays unclaimed. |
 
-**Recommendation:** A, B, C and D. They keep the "no power" rule and reward both productive and predatory groups. F is held back pending Remy's call.
+**Recommendation:** A, B, C and D. They keep the "no power" rule and reward both productive and predatory groups. F is rejected: no group can claim territory or routes, so the world stays unclaimed.
 
 ### 3. How power upkeep works
 
@@ -305,7 +305,6 @@ Remy's notes conclude that PvE monsters are needed. These options make PvE feed 
 These are the calls that change the vision and need Remy's decision. Smaller open points are marked *Open* in the sections above.
 
 - [ ] How severe should lingering wounds be, and how long should they take to heal?
-- [ ] Should groups be able to claim territory or trade routes?
 - [ ] Does carried cargo drop on death so it can be stolen?
 - [ ] How is Energy earned, and can it be traded?
 - [ ] Can players post bounties on each other, or only the game?
