@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World of Players: Flower hunt</title>
-    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You claim a blossoming low-poly orchard, then search for flowers hidden in the grass and bushes against a 90-second timer while AI teammates help and AI rivals steal, trample and shove. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
+    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You claim a blossoming low-poly orchard, then search for flowers hidden in the grass and bushes against a 90-second timer while AI players race you for them and steal, trample and shove, to generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
   </head>
   <body>
     <div id="app"></div>
@@ -14,25 +14,23 @@
         <h1>Flower hunt</h1>
         <p class="lead">
           The first sport game of World of Players. Claim the orchard at the marker stone, then find and pick as many
-          hidden flowers as you can in 90 seconds. Every flower your team picks pays Prestige. While you hunt, anyone can
-          walk in to steal flowers, trample them or shove you. Nobody gets hurt: sports never involve killing.
+          hidden flowers as you can in 90 seconds. Every flower you pick pays Prestige. It is free for all: while you hunt,
+          anyone can walk in to steal flowers, trample them or shove you. Nobody gets hurt: sports never involve killing.
         </p>
         <label>Name <input id="name" value="Remy" maxlength="16" /></label>
         <h3>Skills <small><span id="points-left"></span> of 12 points left</small></h3>
         <div id="skills"></div>
         <div class="row">
-          <label>AI teammates
-            <select id="teammates"><option>0</option><option selected>1</option><option>2</option></select>
+          <label>AI players
+            <select id="bots"><option>0</option><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
           </label>
-          <label>AI rivals
-            <select id="rivals"><option>0</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
-          </label>
+          <label>Music volume <input id="volume" type="range" min="0" max="100" /></label>
         </div>
         <p id="roster-help" class="small"></p>
         <button id="start">Play</button>
         <p class="small">
           <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> claim / pick ·
-          <kbd>Q</kbd> Sixth sense · <kbd>F</kbd> or click: shove · <kbd>H</kbd> help · <kbd>P</kbd> pause
+          <kbd>Q</kbd> Sixth sense · <kbd>F</kbd> or click: shove · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
         </p>
       </div>
     </div>
@@ -47,19 +45,21 @@
       <div id="meters">
         <div class="meter"><span>Stamina (Shift)</span><div class="bar"><div id="stamina-fill"></div></div></div>
         <div class="meter"><span id="sense-label">Sixth sense</span><div class="bar"><div id="sense-fill"></div></div></div>
+        <div class="meter small" id="sound"></div>
       </div>
       <div id="result"></div>
       <div id="help">
         <h3>How to play</h3>
         <ul>
-          <li>Walk to the <b>marker stone</b> at the orchard gate and press <kbd>E</kbd> to claim the orchard. Teammates near you join.</li>
+          <li>Walk to the <b>marker stone</b> at the orchard gate and press <kbd>E</kbd> to claim the orchard. It is free for all: there are no teams.</li>
           <li>Only one hunt runs at a time. When someone else holds the orchard, you can still go in and steal, trample or shove.</li>
           <li><b>Sight</b>: you only see flowers within range. Flowers hidden in bushes show as a sparkle only when you are close.</li>
           <li><b>Sixth sense</b> (<kbd>Q</kbd>): a beam of light marks the nearest flower for a few seconds.</li>
           <li><b>Running</b> (<kbd>Shift</kbd>): sprint, but sprinting over a flower in the open tramples it, yours included.</li>
           <li>Hold <kbd>E</kbd> near a flower to pick it. A shove (<kbd>F</kbd>) interrupts picking.</li>
-          <li>Your team earns 10 Prestige per flower, split between its players. A stolen flower pays the thief 5.</li>
-          <li>If your whole team leaves the orchard for 15 seconds, the hunt times out and pays nothing.</li>
+          <li>You earn 10 Prestige per flower you pick in your own hunt. A flower stolen from someone else's hunt pays the thief 5.</li>
+          <li>If you leave the orchard for 15 seconds during your hunt, it times out and pays nothing.</li>
+          <li><kbd>M</kbd> turns the music on or off.</li>
         </ul>
         <p class="small">Press <kbd>H</kbd> to close.</p>
       </div>

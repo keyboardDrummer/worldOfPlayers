@@ -351,11 +351,11 @@ export class WorldView {
       const picking = p.pickTarget !== null;
       pv.body.position.y = picking ? -0.35 : Math.abs(Math.sin(pv.bob)) * Math.min(0.12, speed * 0.02);
       pv.body.rotation.x = p.stagger > 0 ? -0.5 * (p.stagger / 0.9) : picking ? 0.35 : p.sprinting ? 0.18 : 0;
-      const claimant = sim.isClaimant(p);
+      const owner = sim.isOwner(p);
       pv.label.innerHTML =
         `<span class="dot" style="background:${hex(p.color)}"></span>${p.name}` +
         ` <span class="prestige">★ ${p.prestige}</span>` +
-        (claimant ? ' <span class="tag">hunting</span>' : '');
+        (owner ? ' <span class="tag">hunting</span>' : '');
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
     }
@@ -403,11 +403,11 @@ export class WorldView {
       this.beam.visible = false;
     }
 
-    // Marker colors: green when free, team color when claimed, grey while resting.
+    // Marker colors: green when free, the owner's color when claimed, grey while resting.
     const ringMat = this.markerRing.material as THREE.MeshBasicMaterial;
     const flagMat = this.markerFlag.material as THREE.MeshLambertMaterial;
     let color = 0x55cc55;
-    if (sim.game) color = sim.player(sim.game.claimants[0])!.color;
+    if (sim.game) color = sim.player(sim.game.owner)!.color;
     else if (sim.time < sim.arenaFreeAt) color = 0x999999;
     ringMat.color.setHex(color);
     flagMat.color.setHex(color);

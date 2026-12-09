@@ -7,12 +7,15 @@ export interface BotProfile {
   name: string;
   color: number;
   skills: Skills;
-  personality: Omit<Personality, 'leaderId'>;
+  personality: Personality;
   blurb: string;
 }
 
-/** Rivals play their own hunts and may interfere with yours. Each is a team of one. */
-export const RIVALS: BotProfile[] = [
+/**
+ * AI players. It is free for all: each plays for themselves, runs their own hunts
+ * when the orchard is free, and may raid anyone else's hunt, yours included.
+ */
+export const AI_PLAYERS: BotProfile[] = [
   {
     name: 'Bram',
     color: 0x3f7fd9,
@@ -41,50 +44,40 @@ export const RIVALS: BotProfile[] = [
     personality: { competitive: true, aggression: 0.35 },
     blurb: 'sharp eyes, slow legs',
   },
-];
-
-/** Teammates join the human's hunts and follow them between games. */
-export const TEAMMATES: BotProfile[] = [
   {
     name: 'Fenna',
     color: 0x2bb673,
     skills: { sight: 5, sixthSense: 5, running: 2 },
-    personality: { competitive: false, aggression: 0.3 },
+    personality: { competitive: true, aggression: 0.25 },
     blurb: 'a careful searcher',
   },
   {
     name: 'Tijs',
     color: 0x1fa5a5,
     skills: { sight: 3, sixthSense: 2, running: 7 },
-    personality: { competitive: false, aggression: 0.5 },
-    blurb: 'fast, covers ground',
+    personality: { competitive: false, aggression: 0.6 },
+    blurb: 'a fast raider who never starts hunts himself',
   },
 ];
 
 export interface SetupOptions {
   humanName: string;
   humanSkills: Skills;
-  teammates: number;
-  rivals: number;
+  /** How many AI players, taken in order from AI_PLAYERS. */
+  bots: number;
 }
 
 export function populate(sim: Sim, ai: AIDirector, opts: SetupOptions): Player {
   const sp = sim.world.spawnPoint;
-  const team = opts.humanName;
   const human = sim.addPlayer({
     name: opts.humanName,
-    team,
     color: 0xffc83d,
     skills: opts.humanSkills,
     isHuman: true,
     pos: { ...sp },
   });
-  TEAMMATES.slice(0, opts.teammates).forEach((b, i) => {
-    const p = sim.addPlayer({ name: b.name, team, color: b.color, skills: b.skills, pos: v(sp.x + (i ? 2 : -2), sp.z + 2) });
-    ai.add(p, { ...b.personality, leaderId: human.id });
-  });
-  RIVALS.slice(0, opts.rivals).forEach((b, i) => {
-    const p = sim.addPlayer({ name: b.name, team: b.name, color: b.color, skills: b.skills, pos: v(sp.x - 9 + i * 6, sp.z + 6) });
+  AI_PLAYERS.slice(0, opts.bots).forEach((b, i) => {
+    const p = sim.addPlayer({ name: b.name, color: b.color, skills: b.skills, pos: v(sp.x - 12 + i * 5, sp.z + 6) });
     ai.add(p, b.personality);
   });
   return human;

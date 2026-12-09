@@ -1,9 +1,10 @@
 import './style.css';
+import { Music, Sfx } from './audio';
 import { Hud } from './hud';
 import { HumanInput } from './input';
 import { WorldView } from './render/view';
 import { AIDirector } from './sim/ai';
-import { RIVALS, TEAMMATES, populate } from './sim/roster';
+import { AI_PLAYERS, populate } from './sim/roster';
 import { Sim } from './sim/sim';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
 import { buildWorld } from './sim/world';
@@ -40,20 +41,26 @@ $('skills').addEventListener('click', (e) => {
 });
 renderSkills();
 
-$('roster-help').innerHTML =
-  '<b>Teammates</b> join your hunts: ' +
-  TEAMMATES.map((t) => `${t.name}, ${t.blurb}`).join('; ') +
-  '.<br><b>Rivals</b> play their own hunts and may spoil yours: ' +
-  RIVALS.map((r) => `${r.name}, ${r.blurb}`).join('; ') +
-  '.';
+const renderRoster = () => {
+  const n = Number($<HTMLSelectElement>('bots').value);
+  $('roster-help').innerHTML = n
+    ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
+    : 'Just you in the orchard.';
+};
+$('bots').addEventListener('change', renderRoster);
+renderRoster();
+
+const music = new Music();
+const volume = $<HTMLInputElement>('volume');
+volume.value = String(Math.round(music.volume * 100));
+volume.addEventListener('input', () => music.setVolume(Number(volume.value) / 100));
 
 $('start').addEventListener('click', () => {
   const name = ($<HTMLInputElement>('name').value || 'Remy').trim().slice(0, 16);
   start({
     humanName: name,
     humanSkills: { ...build },
-    teammates: Number($<HTMLSelectElement>('teammates').value),
-    rivals: Number($<HTMLSelectElement>('rivals').value),
+    bots: Number($<HTMLSelectElement>('bots').value),
   });
 });
 
@@ -61,6 +68,7 @@ $('start').addEventListener('click', () => {
 
 function start(opts: Parameters<typeof populate>[2]) {
   $('menu').style.display = 'none';
+  music.start(); // inside the Play click, so browsers allow audio
   const sim = new Sim(buildWorld(), (Math.random() * 1e9) | 0);
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
@@ -73,10 +81,37 @@ function start(opts: Parameters<typeof populate>[2]) {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyH') $('help').classList.toggle('open');
     if (e.code === 'KeyP') paused = !paused;
+    if (e.code === 'KeyM') music.setMuted(!music.muted);
   });
 
+  // Sound effects for what happens to or by the player, and the music's mood.
+  let heardEvents = 0;
+  let lastSense = me.sense;
+  const sounds = () => {
+    while (heardEvents < sim.events.length) {
+      const e = sim.events[heardEvents++];
+      const [actor, other] = e.involves;
+      const byMe = actor === me.id;
+      const toMe = other === me.id;
+      const sfx: Sfx | null =
+        e.type === 'claim' ? 'claim'
+        : e.type === 'end' ? (byMe ? 'end' : null)
+        : e.type === 'pick' ? (byMe ? 'pick' : null)
+        : e.type === 'steal' ? (byMe ? 'steal' : toMe ? 'stolen' : null)
+        : e.type === 'trample' ? (byMe || toMe ? 'trample' : null)
+        : e.type === 'shove' ? (byMe ? 'shove' : toMe ? 'shoved' : null)
+        : null;
+      if (sfx) music.play(sfx);
+    }
+    if (me.sense && me.sense !== lastSense) music.play('sense');
+    lastSense = me.sense;
+    const g = sim.game;
+    music.mood = !g ? 'calm' : g.owner === me.id && g.timeLeft < 15 ? 'urgent' : 'hunt';
+    $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
+  };
+
   // Exposed for debugging in the browser console.
-  (window as unknown as { game: unknown }).game = { sim, ai, me, view };
+  (window as unknown as { game: unknown }).game = { sim, ai, me, view, music };
 
   const STEP = 1 / 60;
   let acc = 0;
@@ -95,6 +130,7 @@ function start(opts: Parameters<typeof populate>[2]) {
     }
     view.update(dt, now / 1000);
     hud.update(dt);
+    sounds();
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

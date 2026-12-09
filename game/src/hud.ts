@@ -66,13 +66,13 @@ export class Hud {
     // Arena status.
     if (g) {
       const remaining = g.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
-      const owner = sim.player(g.claimants[0])!;
-      const mine = g.claimants.includes(me.id);
+      const owner = sim.player(g.owner)!;
+      const mine = g.owner === me.id;
       this.status.innerHTML =
-        `<span class="dot" style="background:${hex(owner.color)}"></span><b>${mine ? 'Your' : `Team ${g.team}'s`} flower hunt</b>` +
+        `<span class="dot" style="background:${hex(owner.color)}"></span><b>${mine ? 'Your' : `${owner.name}'s`} flower hunt</b>` +
         ` · ${fmt(g.timeLeft)} · picked <b>${g.score}</b> · left ${remaining}` +
         (g.stolen || g.trampled ? ` · stolen ${g.stolen} · trampled ${g.trampled}` : '') +
-        (g.awayTime > 0 ? ` · <span class="warn">team outside the orchard, times out in ${fmt(15 - g.awayTime)}</span>` : '');
+        (g.awayTime > 0 ? ` · <span class="warn">${mine ? 'you are' : `${owner.name} is`} outside the orchard, times out in ${fmt(15 - g.awayTime)}</span>` : '');
     } else if (sim.time < sim.arenaFreeAt) {
       this.status.textContent = 'The orchard is resting…';
     } else {
@@ -82,11 +82,11 @@ export class Hud {
     // Contextual prompt.
     let prompt = '';
     if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to claim the orchard and start a flower hunt';
-    else if (me.pickTarget !== null) prompt = g && !g.claimants.includes(me.id) ? 'Stealing…' : 'Picking…';
+    else if (me.pickTarget !== null) prompt = g && g.owner !== me.id ? 'Stealing…' : 'Picking…';
     else if (sim.growingFlowers().some((f) => sim.canSee(me, f) && dist(f.pos, me.pos) <= 1.6))
-      prompt = g && !g.claimants.includes(me.id) ? 'Hold <kbd>E</kbd> to steal this flower' : 'Hold <kbd>E</kbd> to pick';
+      prompt = g && g.owner !== me.id ? 'Hold <kbd>E</kbd> to steal this flower' : 'Hold <kbd>E</kbd> to pick';
     else if (!g && dist(me.pos, sim.world.marker) < CLAIM_RANGE + 4) prompt = 'Walk up to the marker stone';
-    else if (g && !g.claimants.includes(me.id) && sim.inArena(me.pos))
+    else if (g && g.owner !== me.id && sim.inArena(me.pos))
       prompt = 'Someone else holds the orchard. You can still steal, trample (sprint) or shove (<kbd>F</kbd>)';
     this.prompt.innerHTML = prompt;
     this.prompt.style.display = prompt ? 'block' : 'none';
@@ -109,14 +109,14 @@ export class Hud {
       rows
         .map(
           (p, i) =>
-            `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${p.name}${p.team === me.team && p.id !== me.id ? ' <small>(team)</small>' : ''}</span><span class="val">★ ${p.prestige}</span></div>`,
+            `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${p.name}</span><span class="val">★ ${p.prestige}</span></div>`,
         )
         .join('');
 
     // Result card for games the human was part of.
     while (this.shownResults < sim.results.length) {
       const r = sim.results[this.shownResults++];
-      if (r.claimants.includes(me.id)) this.showResult(r);
+      if (r.owner === me.id) this.showResult(r);
     }
 
     this.drawMinimap();
@@ -124,11 +124,11 @@ export class Hud {
 
   private showResult(r: GameResult) {
     const reason =
-      r.reason === 'abandoned' ? 'Timed out: your team left the orchard.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
+      r.reason === 'abandoned' ? 'Timed out: you left the orchard.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
     this.result.innerHTML =
       `<h2>Flower hunt over</h2><p>${reason}</p>` +
-      `<p>Your team picked <b>${r.score}</b> flowers. Others stole ${r.stolen} and trampled ${r.trampled}.</p>` +
-      `<p class="big">+${r.prestigeEach} Prestige${r.claimants.length > 1 ? ' each' : ''}</p>` +
+      `<p>You picked <b>${r.score}</b> flowers. Others stole ${r.stolen} and trampled ${r.trampled}.</p>` +
+      `<p class="big">+${r.prestige} Prestige</p>` +
       '<p class="hint">The orchard is free again in a moment. Start another hunt, or go and spoil someone else\'s.</p>';
     this.result.style.display = 'block';
     setTimeout(() => (this.result.style.display = 'none'), 7000);

@@ -31,16 +31,14 @@ export const PLAYER_RADIUS = 0.45;
 export const PICK_RANGE = 1.6;
 export const PICK_TIME = 0.8;
 export const CLAIM_RANGE = 2.8;
-/** Teammates this close to the marker join the game when it starts. */
-export const GROUP_JOIN_RANGE = 14;
 export const GAME_DURATION = 90;
 export const FLOWERS_PER_GAME = 20;
 export const HIDDEN_FLOWER_SHARE = 0.4;
-/** Prestige per flower for the team that started the game, split among its players. */
+/** Prestige per flower for the player who started the game. It is free for all: no teams. */
 export const PRESTIGE_PER_FLOWER = 10;
 /** An interferer who picks a flower during someone else's game keeps it. */
 export const PRESTIGE_PER_STOLEN_FLOWER = 5;
-/** The game times out if every claimant stays out of the arena this long. */
+/** The game times out if its owner stays out of the arena this long. */
 export const ABANDON_SECONDS = 15;
 export const ARENA_REST_SECONDS = 3;
 export const SHOVE_RANGE = 2.3;
@@ -73,7 +71,6 @@ export const emptyInput = (): PlayerInput => ({
 export interface Player {
   id: number;
   name: string;
-  team: string;
   color: number;
   isHuman: boolean;
   skills: Skills;
@@ -110,8 +107,8 @@ export interface Flower {
 
 export interface ActiveGame {
   id: number;
-  team: string;
-  claimants: number[];
+  /** The player who claimed the orchard. */
+  owner: number;
   timeLeft: number;
   flowerIds: number[];
   score: number;
@@ -124,21 +121,23 @@ export type EndReason = 'time' | 'cleared' | 'abandoned';
 
 export interface GameResult {
   gameId: number;
-  team: string;
-  claimants: number[];
+  owner: number;
   score: number;
   stolen: number;
   trampled: number;
-  prestigeEach: number;
+  prestige: number;
   reason: EndReason;
   endedAt: number;
 }
 
 export type EventKind = 'info' | 'good' | 'bad';
+export type EventType = 'claim' | 'pick' | 'steal' | 'trample' | 'shove' | 'end';
 export interface SimEvent {
   t: number;
+  type: EventType;
   text: string;
   kind: EventKind;
+  /** Players involved; the acting player first. */
   involves: number[];
 }
 
@@ -146,7 +145,6 @@ const FLOWER_COLORS = [0xff5fa2, 0xffd23f, 0xb084ff, 0xff7b39, 0x6ad1ff, 0xfffff
 
 export interface NewPlayer {
   name: string;
-  team: string;
   color: number;
   skills: Skills;
   isHuman?: boolean;
@@ -176,7 +174,6 @@ export class Sim {
     const player: Player = {
       id: this.players.length + 1,
       name: p.name,
-      team: p.team,
       color: p.color,
       isHuman: !!p.isHuman,
       skills: { ...p.skills },
@@ -213,8 +210,8 @@ export class Sim {
     return this.flowers.filter((f) => f.state === 'growing');
   }
 
-  isClaimant(p: Player): boolean {
-    return !!this.game && this.game.claimants.includes(p.id);
+  isOwner(p: Player): boolean {
+    return !!this.game && this.game.owner === p.id;
   }
 
   canClaim(p: Player): boolean {
@@ -229,8 +226,8 @@ export class Sim {
     return dist(p.pos, f.pos) <= range;
   }
 
-  log(text: string, kind: EventKind, involves: number[]) {
-    this.events.push({ t: this.time, text, kind, involves });
+  log(type: EventType, text: string, kind: EventKind, involves: number[]) {
+    this.events.push({ t: this.time, type, text, kind, involves });
     if (this.events.length > 200) this.events.splice(0, this.events.length - 200);
   }
 
@@ -331,7 +328,7 @@ export class Sim {
     target.pickTarget = null;
     target.pickProgress = 0;
     p.stats.shoves++;
-    this.log(`${p.name} shoved ${target.name}`, 'bad', [p.id, target.id]);
+    this.log('shove', `${p.name} shoved ${target.name}`, 'bad', [p.id, target.id]);
   }
 
   private pick(p: Player, dt: number) {
@@ -362,17 +359,22 @@ export class Sim {
     p.pickProgress = 0;
     f.by = p.id;
     const g = this.game;
-    if (g && g.flowerIds.includes(f.id) && !g.claimants.includes(p.id)) {
+    if (g && g.flowerIds.includes(f.id) && g.owner !== p.id) {
       f.state = 'stolen';
       g.stolen++;
       p.prestige += PRESTIGE_PER_STOLEN_FLOWER;
       p.stats.stolen++;
-      this.log(`${p.name} stole a flower from team ${g.team} (+${PRESTIGE_PER_STOLEN_FLOWER})`, 'bad', [p.id]);
+      this.log(
+        'steal',
+        `${p.name} stole a flower from ${this.player(g.owner)!.name} (+${PRESTIGE_PER_STOLEN_FLOWER})`,
+        'bad',
+        [p.id, g.owner],
+      );
     } else {
       f.state = 'picked';
       if (g) g.score++;
       p.stats.picked++;
-      this.log(`${p.name} picked a flower (${g ? g.score : 1})`, 'good', [p.id]);
+      this.log('pick', `${p.name} picked a flower (${g ? g.score : 1})`, 'good', [p.id]);
     }
   }
 
@@ -386,7 +388,7 @@ export class Sim {
         f.by = p.id;
         p.stats.trampled++;
         if (this.game) this.game.trampled++;
-        this.log(`${p.name} trampled a flower`, 'bad', [p.id]);
+        this.log('trample', `${p.name} trampled a flower`, 'bad', this.game ? [p.id, this.game.owner] : [p.id]);
       }
     }
   }
@@ -423,17 +425,11 @@ export class Sim {
   // ---- the arena game ------------------------------------------------------
 
   startGame(starter: Player) {
-    const claimants = this.players
-      .filter(
-        (o) => o === starter || (o.team === starter.team && dist(o.pos, this.world.marker) <= GROUP_JOIN_RANGE),
-      )
-      .map((o) => o.id);
     const id = this.nextGameId++;
     const flowerIds = this.spawnFlowers(id);
     this.game = {
       id,
-      team: starter.team,
-      claimants,
+      owner: starter.id,
       timeLeft: GAME_DURATION,
       flowerIds,
       score: 0,
@@ -441,9 +437,8 @@ export class Sim {
       trampled: 0,
       awayTime: 0,
     };
-    for (const cid of claimants) this.player(cid)!.stats.games++;
-    const names = claimants.map((c) => this.player(c)!.name).join(', ');
-    this.log(`${names} claimed the orchard and started a flower hunt`, 'info', claimants);
+    starter.stats.games++;
+    this.log('claim', `${starter.name} claimed the orchard and started a flower hunt`, 'info', [starter.id]);
   }
 
   private spawnFlowers(gameId: number): number[] {
@@ -495,11 +490,9 @@ export class Sim {
     const g = this.game;
     if (!g) return;
     g.timeLeft -= dt;
-    const anyInside = g.claimants.some((id) => {
-      const p = this.player(id)!;
-      return dist(p.pos, this.world.arenaCenter) <= this.world.arenaRadius + 4;
-    });
-    g.awayTime = anyInside ? 0 : g.awayTime + dt;
+    const owner = this.player(g.owner)!;
+    const inside = dist(owner.pos, this.world.arenaCenter) <= this.world.arenaRadius + 4;
+    g.awayTime = inside ? 0 : g.awayTime + dt;
     const remaining = g.flowerIds.filter((id) => this.flower(id)!.state === 'growing').length;
     if (g.awayTime >= ABANDON_SECONDS) this.endGame('abandoned');
     else if (remaining === 0) this.endGame('cleared');
@@ -513,17 +506,16 @@ export class Sim {
       const f = this.flower(id)!;
       if (f.state === 'growing') f.state = 'withered';
     }
-    const prestigeEach =
-      reason === 'abandoned' ? 0 : Math.round((g.score * PRESTIGE_PER_FLOWER) / g.claimants.length);
-    for (const id of g.claimants) this.player(id)!.prestige += prestigeEach;
+    const owner = this.player(g.owner)!;
+    const prestige = reason === 'abandoned' ? 0 : g.score * PRESTIGE_PER_FLOWER;
+    owner.prestige += prestige;
     const result: GameResult = {
       gameId: g.id,
-      team: g.team,
-      claimants: [...g.claimants],
+      owner: g.owner,
       score: g.score,
       stolen: g.stolen,
       trampled: g.trampled,
-      prestigeEach,
+      prestige,
       reason,
       endedAt: this.time,
     };
@@ -535,11 +527,12 @@ export class Sim {
       if (this.flowers[i].gameId === g.id) this.flowers.splice(i, 1);
     }
     const why =
-      reason === 'abandoned' ? 'timed out (team left the orchard)' : reason === 'cleared' ? 'all flowers gone' : "time's up";
+      reason === 'abandoned' ? 'timed out (left the orchard)' : reason === 'cleared' ? 'all flowers gone' : "time's up";
     this.log(
-      `Team ${g.team}'s hunt ended, ${why}: ${g.score} picked, ${g.stolen} stolen, ${g.trampled} trampled. +${prestigeEach} Prestige each`,
+      'end',
+      `${owner.name}'s hunt ended, ${why}: ${g.score} picked, ${g.stolen} stolen, ${g.trampled} trampled. +${prestige} Prestige`,
       'info',
-      g.claimants,
+      [owner.id],
     );
   }
 

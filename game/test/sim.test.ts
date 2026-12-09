@@ -25,8 +25,8 @@ function run(sim: Sim, seconds: number, each?: () => void) {
 
 function setup() {
   const sim = new Sim(buildWorld(), 3);
-  const a = sim.addPlayer({ name: 'A', team: 'A', color: 0, skills: build, pos: { ...sim.world.marker } });
-  const b = sim.addPlayer({ name: 'B', team: 'B', color: 0, skills: build, pos: v(sim.world.marker.x + 1.5, sim.world.marker.z) });
+  const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: { ...sim.world.marker } });
+  const b = sim.addPlayer({ name: 'B', color: 0, skills: build, pos: v(sim.world.marker.x + 1.5, sim.world.marker.z) });
   return { sim, a, b };
 }
 
@@ -35,8 +35,7 @@ describe('arena rules', () => {
     const { sim, a } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.team).toBe('A');
-    expect(sim.game?.claimants).toEqual([a.id]);
+    expect(sim.game?.owner).toBe(a.id);
     expect(sim.growingFlowers()).toHaveLength(FLOWERS_PER_GAME);
     expect(sim.growingFlowers().some((f) => f.hidden)).toBe(true);
   });
@@ -47,11 +46,11 @@ describe('arena rules', () => {
     sim.step(DT);
     b.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.team).toBe('A');
+    expect(sim.game?.owner).toBe(a.id);
     expect(sim.canClaim(b)).toBe(false);
   });
 
-  it('claimants score, interferers steal, and Prestige is paid at the end', () => {
+  it('the owner scores, interferers steal, and Prestige is paid at the end', () => {
     const { sim, a, b } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
@@ -70,7 +69,7 @@ describe('arena rules', () => {
     expect(sim.game).toBeNull();
   });
 
-  it('a game times out when the claimants leave the orchard', () => {
+  it('a game times out when the owner leaves the orchard', () => {
     const { sim, a } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
@@ -119,37 +118,33 @@ describe('AI players', () => {
   it('rival bots claim the orchard, find flowers and interfere without a human playing', () => {
     const sim = new Sim(buildWorld(), 5);
     const ai = new AIDirector(sim, 11);
-    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, teammates: 0, rivals: 4 });
+    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
     human.pos = v(60, 60); // the human stays out of it
     run(sim, 400, () => ai.update(DT));
     const finished = sim.results.filter((r) => r.reason !== 'abandoned');
     const picked = finished.reduce((n, r) => n + r.score, 0);
     const interfered = sim.players.reduce((n, p) => n + p.stats.stolen + p.stats.trampled + p.stats.shoves, 0);
     console.log(
-      sim.results.map((r) => `${r.team}: ${r.score} picked, ${r.stolen} stolen, ${r.trampled} trampled (${r.reason})`).join('\n'),
+      sim.results.map((r) => `${sim.player(r.owner)!.name}: ${r.score} picked, ${r.stolen} stolen, ${r.trampled} trampled (${r.reason})`).join('\n'),
     );
     expect(finished.length).toBeGreaterThanOrEqual(2);
     expect(picked / finished.length).toBeGreaterThan(6);
     expect(interfered).toBeGreaterThan(0);
   });
 
-  it('teammates join the human when the human starts a game and pick flowers for the team', () => {
+  it("AI players raid the human's hunt, and nobody else scores in it", () => {
     const sim = new Sim(buildWorld(), 8);
     const ai = new AIDirector(sim, 12);
-    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, teammates: 2, rivals: 0 });
-    // Walk the human to the marker; teammates follow.
-    run(sim, 6, () => {
-      human.input = { ...emptyInput(), move: v(0, -1) };
-      ai.update(DT);
-    });
+    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
     human.pos = { ...sim.world.marker, z: sim.world.marker.z + 1 };
     human.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.claimants.length).toBe(3);
+    expect(sim.game?.owner).toBe(human.id);
     human.input = emptyInput();
     human.pos = { ...sim.world.arenaCenter, x: 3 }; // stays inside so the game does not time out
     run(sim, 60, () => ai.update(DT));
-    const teamPicks = sim.players.filter((p) => !p.isHuman).reduce((n, p) => n + p.stats.picked, 0);
-    expect(teamPicks).toBeGreaterThan(5);
+    const bots = sim.players.filter((p) => !p.isHuman);
+    expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBe(0);
+    expect(bots.reduce((n, p) => n + p.stats.stolen + p.stats.trampled, 0)).toBeGreaterThan(0);
   });
 });

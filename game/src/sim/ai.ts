@@ -12,13 +12,11 @@ import { sightRange } from './skills';
 export interface Personality {
   /** Wants to claim the orchard and play its own games. */
   competitive: boolean;
-  /** 0..1: how likely it is to interfere with other teams' games, and how rough it plays. */
+  /** 0..1: how likely it is to interfere with other players' games, and how rough it plays. */
   aggression: number;
-  /** For teammates: the player they follow between games. */
-  leaderId?: number;
 }
 
-type Mode = 'claim' | 'wait' | 'follow' | 'hunt' | 'interfere';
+type Mode = 'claim' | 'wait' | 'hunt' | 'interfere';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
@@ -48,7 +46,6 @@ export class BotBrain {
     readonly sim: Sim,
     readonly player: Player,
     readonly personality: Personality,
-    private readonly director: AIDirector,
     private readonly rng: Rng,
   ) {
     const m = sim.world.marker;
@@ -92,11 +89,6 @@ export class BotBrain {
       case 'wait':
         if (dist(p.pos, this.loiter) > 1.5) this.moveTo(input, this.loiter, false);
         break;
-      case 'follow': {
-        const leader = sim.player(this.personality.leaderId!);
-        if (leader && dist(p.pos, leader.pos) > 3.5) this.moveTo(input, leader.pos, dist(p.pos, leader.pos) > 10);
-        break;
-      }
       case 'hunt':
         this.hunt(input, false);
         break;
@@ -111,23 +103,18 @@ export class BotBrain {
     const sim = this.sim;
     const p = this.player;
     const g = sim.game;
-    const leader = this.personality.leaderId !== undefined ? sim.player(this.personality.leaderId) : undefined;
     if (!g) {
-      if (leader) return 'follow';
       if (this.personality.competitive && sim.time >= this.restUntil && sim.time >= sim.arenaFreeAt) return 'claim';
       return 'wait';
     }
-    if (sim.isClaimant(p)) return 'hunt';
-    if (g.team === p.team) return leader ? 'follow' : 'wait';
-    // Someone else's game. Teammates back up their leader if the leader goes in.
-    if (leader) return sim.inArena(leader.pos) ? 'interfere' : 'follow';
+    if (sim.isOwner(p)) return 'hunt';
     return this.interfering && sim.time < this.interfereUntil ? 'interfere' : 'wait';
   }
 
   /** Called by the director when a game ends. */
-  onGameEnded(claimants: number[], endedAt: number) {
+  onGameEnded(owner: number, endedAt: number) {
     if (!this.personality.competitive) return;
-    const played = claimants.includes(this.player.id);
+    const played = owner === this.player.id;
     // Bots that just played rest longer, so other players (and the human) get a turn.
     const rest = played ? this.rng.range(20, 35) : this.rng.range(5, 15);
     this.restUntil = Math.max(this.restUntil, endedAt + rest);
@@ -185,8 +172,8 @@ export class BotBrain {
     this.targetFlower = target ? target.id : null;
     if (p.shoveCooldown === 0 && this.roughThisThink && aggression > 0.25) {
       for (const o of sim.players) {
-        if (o.team === p.team || dist(o.pos, p.pos) > 2.0) continue;
-        const rival = interfering ? g.claimants.includes(o.id) : true;
+        if (o === p || dist(o.pos, p.pos) > 2.0) continue;
+        const rival = interfering ? o.id === g.owner : true;
         const contested = o.pickTarget !== null || (target && dist(o.pos, target.pos) < 2.5);
         if (rival && contested) {
           input.face = heading(sub(o.pos, p.pos));
@@ -196,10 +183,10 @@ export class BotBrain {
       }
     }
 
-    // Spoilers chase claimants who are busy picking, to chase them off.
+    // Spoilers go after the owner while they are busy picking, to chase them off.
     if (interfering && aggression >= 0.6 && p.shoveCooldown === 0) {
       const victim = this.nearest(
-        sim.players.filter((o) => g.claimants.includes(o.id) && o.pickTarget !== null),
+        sim.players.filter((o) => o.id === g.owner && o.pickTarget !== null),
         10,
       );
       if (victim && (!target || dist(p.pos, victim.pos) < dist(p.pos, target.pos))) {
@@ -231,9 +218,9 @@ export class BotBrain {
     if (p.senseCooldown === 0) input.sense = true;
 
     if (interfering) {
-      // No flowers known: shadow a claimant, who will lead us to flowers.
+      // No flowers known: shadow the owner, who will lead us to flowers.
       const shadow = this.nearest(
-        sim.players.filter((o) => g.claimants.includes(o.id)),
+        sim.players.filter((o) => o.id === g.owner),
         Infinity,
       );
       if (shadow && dist(p.pos, shadow.pos) > 4) {
@@ -251,11 +238,10 @@ export class BotBrain {
     let bestScore = Infinity;
     for (const [id, pos] of this.known) {
       let score = dist(p.pos, pos);
-      if (this.director.reservedByTeammate(this, id)) score += 1000;
       for (const o of sim.players) {
         if (o === p) continue;
         if (o.pickTarget === id) score += 30;
-        else if (o.team !== p.team && dist(o.pos, pos) < Math.min(3, score)) score += 8;
+        else if (dist(o.pos, pos) < Math.min(3, score)) score += 8;
       }
       if (id === this.targetFlower) score -= 2; // a little commitment avoids dithering
       if (score < bestScore) {
@@ -263,7 +249,7 @@ export class BotBrain {
         best = { id, pos };
       }
     }
-    return bestScore >= 1000 ? null : best;
+    return best;
   }
 
   private explore(input: ReturnType<typeof emptyInput>) {
@@ -278,7 +264,6 @@ export class BotBrain {
       let bestScore = Infinity;
       for (const [, c] of cells) {
         let score = dist(p.pos, c) + this.rng.range(0, 4);
-        if (this.director.teammateHeadingNear(this, c, 9)) score += 25;
         if (score < bestScore) {
           bestScore = score;
           this.waypoint = c;
@@ -350,7 +335,7 @@ export class BotBrain {
   }
 }
 
-/** Owns all bot brains, and shares what a team knows between teammates. */
+/** Owns all bot brains and tells them when a game ends. */
 export class AIDirector {
   readonly brains: BotBrain[] = [];
   private seenResults = 0;
@@ -364,7 +349,7 @@ export class AIDirector {
   }
 
   add(player: Player, personality: Personality): BotBrain {
-    const brain = new BotBrain(this.sim, player, personality, this, new Rng(Math.floor(this.rng.next() * 1e9)));
+    const brain = new BotBrain(this.sim, player, personality, new Rng(Math.floor(this.rng.next() * 1e9)));
     this.brains.push(brain);
     return brain;
   }
@@ -372,25 +357,12 @@ export class AIDirector {
   update(dt: number) {
     while (this.seenResults < this.sim.results.length) {
       const r = this.sim.results[this.seenResults++];
-      for (const b of this.brains) b.onGameEnded(r.claimants, r.endedAt);
+      for (const b of this.brains) b.onGameEnded(r.owner, r.endedAt);
     }
     for (const b of this.brains) b.update(dt);
   }
 
   brainFor(playerId: number): BotBrain | undefined {
     return this.brains.find((b) => b.player.id === playerId);
-  }
-
-  reservedByTeammate(self: BotBrain, flowerId: number): boolean {
-    return this.brains.some(
-      (b) => b !== self && b.player.team === self.player.team && b.targetFlower === flowerId &&
-        dist(b.player.pos, b.known.get(flowerId) ?? b.player.pos) <= dist(self.player.pos, self.known.get(flowerId)!),
-    );
-  }
-
-  teammateHeadingNear(self: BotBrain, pos: Vec2, radius: number): boolean {
-    return this.brains.some(
-      (b) => b !== self && b.player.team === self.player.team && b.waypoint && dist(b.waypoint, pos) < radius,
-    );
   }
 }
