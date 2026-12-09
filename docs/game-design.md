@@ -191,6 +191,10 @@ Each sport reuses skills that already exist, so it rewards the same specializati
 
 Every participant gets a net gain of Prestige, and the amount depends on how much time they played. Losing still pays, so players are not afraid to join a match against stronger opponents.
 
+### Outsiders can attack (decided)
+
+"Cannot kill each other" applies only between the players in a match. Outsiders can still attack players and spectators during a match, because the world has no safe zones. A match in progress is a target like any other gathering.
+
 ### Open questions
 
 | Open point | Options |
@@ -199,10 +203,9 @@ Every participant gets a net gain of Prestige, and the amount depends on how muc
 | Farming by idling or collusion | If Prestige depends only on time, two friends can sit idle in a match. A. Count only active time, such as touching the ball or taking shots. B. Cap sports Prestige per day. C. Require a minimum score or activity level for the match to pay out. D. Diminishing returns when the same players meet repeatedly. |
 | Skill gaps | A strong player beating a weak one could earn less than a close match does. A. Scale the reward by how close the match was. B. Use a hidden skill rating and pay more for beating a stronger opponent. C. No adjustment; the time-played rule already rewards both sides. |
 | Where sports take place | A. Fixed arenas or fields in towns. B. Players build their own fields with Crafting buildings. C. Anywhere, with a portable kit such as a ball or targets. |
-| Protection while playing | "Cannot kill each other" covers the players in the match. Can outsiders still attack players and spectators, given that the world has no safe zones? A. Yes, a match is fair game, which fits open PvP. B. The field is protected while a match runs, which is a new kind of safe zone. |
 | How a match is set up | A. Players challenge each other directly. B. A queue or noticeboard at the field. C. Scheduled tournaments with a larger prize. |
 
-**Recommendation:** a base rate for active time plus a winner bonus (C for the split, A for farming), with a daily cap as a backstop (B). Hold matches in fixed fields in towns at first. Keep open PvP around the field, since a protected field would be the game's first safe zone; that is Remy's call.
+**Recommendation:** a base rate for active time plus a winner bonus (C for the split, A for farming), with a daily cap as a backstop (B). Hold matches in fixed fields in towns at first.
 
 ## Quests
 
@@ -343,4 +346,3 @@ These are the calls that change the vision and need Remy's decision. Smaller ope
 - [ ] Is the sanctuary a must-have feature for launch?
 - [ ] Can specialization points be reassigned, and at what cost?
 - [ ] In sports, how is Prestige split between winners and losers, and how is idle farming prevented?
-- [ ] Are sports fields protected from outside attacks while a match runs?
