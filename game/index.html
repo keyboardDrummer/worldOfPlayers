@@ -11,7 +11,7 @@
 
     <div id="menu">
       <div class="card">
-        <h1>Flower hunt</h1>
+        <h1 id="menu-title">Flower hunt</h1>
         <p class="lead">
           The first sport game of World of Players. Follow the light beam to the hunt area, press E at the marker stone in
           its middle, then find and pick as many hidden flowers as you can in 90 seconds. After every hunt the next one
@@ -22,13 +22,14 @@
         <h3>Skills <small><span id="points-left"></span> of 12 points left</small></h3>
         <div id="skills"></div>
         <div class="row">
-          <label>AI players
+          <label id="bots-row">AI players
             <select id="bots"><option>0</option><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
           </label>
           <label>Music volume <input id="volume" type="range" min="0" max="100" /></label>
         </div>
         <p id="roster-help" class="small"></p>
         <button id="start">Play</button>
+        <p id="menu-error"></p>
         <p class="small">
           <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> claim / pick ·
           <kbd>Q</kbd> Sixth sense · <kbd>F</kbd> or click: shove · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
@@ -49,6 +50,11 @@
         <div class="meter small" id="sound"></div>
       </div>
       <div id="result"></div>
+      <div id="invite">
+        <button id="invite-btn">Invite friends</button>
+        <div id="invite-out"></div>
+        <div id="invite-status" class="small"></div>
+      </div>
       <div id="help">
         <h3>How to play</h3>
         <ul>

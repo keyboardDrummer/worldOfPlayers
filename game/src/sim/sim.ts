@@ -132,8 +132,10 @@ export interface GameResult {
 }
 
 export type EventKind = 'info' | 'good' | 'bad';
-export type EventType = 'claim' | 'pick' | 'steal' | 'trample' | 'shove' | 'end' | 'arena';
+export type EventType = 'claim' | 'pick' | 'steal' | 'trample' | 'shove' | 'end' | 'arena' | 'join' | 'leave';
 export interface SimEvent {
+  /** Increases by one per event; never reused, even after old events are dropped. */
+  seq: number;
   t: number;
   type: EventType;
   text: string;
@@ -162,6 +164,8 @@ export class Sim {
   arenaFreeAt = 0;
   readonly results: GameResult[] = [];
   readonly events: SimEvent[] = [];
+  private eventSeq = 0;
+  private nextPlayerId = 1;
   private nextFlowerId = 1;
   private nextGameId = 1;
   private readonly rng: Rng;
@@ -176,7 +180,7 @@ export class Sim {
 
   addPlayer(p: NewPlayer): Player {
     const player: Player = {
-      id: this.players.length + 1,
+      id: this.nextPlayerId++,
       name: p.name,
       color: p.color,
       isHuman: !!p.isHuman,
@@ -200,6 +204,15 @@ export class Sim {
     };
     this.players.push(player);
     return player;
+  }
+
+  /** A player leaves (for example a multiplayer guest disconnects). Their hunt ends. */
+  removePlayer(id: number) {
+    const p = this.player(id);
+    if (!p) return;
+    if (this.game?.owner === id) this.endGame('abandoned');
+    this.players.splice(this.players.indexOf(p), 1);
+    this.log('leave', `${p.name} left`, 'info', []);
   }
 
   player(id: number): Player | undefined {
@@ -231,7 +244,7 @@ export class Sim {
   }
 
   log(type: EventType, text: string, kind: EventKind, involves: number[]) {
-    this.events.push({ t: this.time, type, text, kind, involves });
+    this.events.push({ seq: ++this.eventSeq, t: this.time, type, text, kind, involves });
     if (this.events.length > 200) this.events.splice(0, this.events.length - 200);
   }
 

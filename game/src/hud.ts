@@ -22,7 +22,7 @@ export class Hud {
   private board = $('board');
   private result = $('result');
   private minimap = $<HTMLCanvasElement>('minimap');
-  private shownEvents = 0;
+  private lastEventSeq = 0;
   private shownResults = 0;
   private slowTimer = 0;
 
@@ -96,8 +96,9 @@ export class Hud {
     this.prompt.style.display = prompt ? 'block' : 'none';
 
     // Event feed.
-    while (this.shownEvents < sim.events.length) {
-      const e = sim.events[this.shownEvents++];
+    for (const e of sim.events) {
+      if (e.seq <= this.lastEventSeq) continue;
+      this.lastEventSeq = e.seq;
       const div = document.createElement('div');
       div.className = `ev ${e.kind}` + (e.involves.includes(me.id) ? ' mine' : '');
       div.textContent = e.text;

@@ -64,3 +64,10 @@ small, .small { color: #56644d; font-size: 12px; }
 .pick-bar { width: 50px; height: 5px; background: rgba(0,0,0,0.3); border-radius: 3px; overflow: hidden; display: none; }
 .pick-bar > div { height: 100%; background: #ff5fa2; width: 0; }
 .marker-label { background: #b43c78; color: #fff; padding: 2px 8px; border-radius: 8px; font-size: 13px; font-weight: bold; }
+#menu-error { color: #c0392b; min-height: 1em; margin: 8px 0 0; }
+#start:disabled { opacity: 0.7; cursor: default; }
+#invite { display: none; position: absolute; right: 12px; bottom: 206px; width: 260px; background: rgba(255,253,246,0.9); border-radius: 10px; padding: 8px 10px; pointer-events: auto; font-size: 13px; }
+#invite button { font: inherit; border: 0; border-radius: 6px; background: #b43c78; color: #fff; padding: 6px 10px; cursor: pointer; }
+#invite-btn { width: 100%; }
+#invite-out { display: flex; gap: 6px; }
+#invite-out input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 4px; border: 1px solid #bbb; border-radius: 6px; }

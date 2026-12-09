@@ -2,10 +2,12 @@ import './style.css';
 import { Music, Sfx } from './audio';
 import { Hud } from './hud';
 import { HumanInput } from './input';
-import { WorldView } from './render/view';
+import { Guest, Host, joinCode } from './net';
+import { WorldView, escapeHtml } from './render/view';
 import { AIDirector } from './sim/ai';
 import { AI_PLAYERS, populate } from './sim/roster';
-import { Sim } from './sim/sim';
+import { Rng } from './sim/math';
+import { Player, PlayerInput, Sim } from './sim/sim';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
 import { World } from './sim/world';
 
@@ -55,23 +57,137 @@ const volume = $<HTMLInputElement>('volume');
 volume.value = String(Math.round(music.volume * 100));
 volume.addEventListener('input', () => music.setVolume(Number(volume.value) / 100));
 
-$('start').addEventListener('click', () => {
-  const name = ($<HTMLInputElement>('name').value || 'Remy').trim().slice(0, 16);
-  start({
-    humanName: name,
-    humanSkills: { ...build },
-    bots: Number($<HTMLSelectElement>('bots').value),
-  });
+// Joining a friend's game through an invite link (?join=code).
+const code = joinCode();
+if (code) {
+  $('menu-title').textContent = "Join a friend's flower hunt";
+  $('bots-row').style.display = 'none';
+  $('roster-help').textContent = 'The host runs the game and its AI players. Pick a name and your skills, then join.';
+  $('start').textContent = 'Join game';
+  $<HTMLInputElement>('name').value = '';
+  $<HTMLInputElement>('name').placeholder = 'Your name';
+}
+
+$('start').addEventListener('click', async () => {
+  const name = ($<HTMLInputElement>('name').value.trim() || (code ? 'Guest' : 'Remy')).slice(0, 16);
+  music.start(); // inside the click, so browsers allow audio
+  if (!code) {
+    startLocal({ humanName: name, humanSkills: { ...build }, bots: Number($<HTMLSelectElement>('bots').value) });
+    return;
+  }
+  const btn = $<HTMLButtonElement>('start');
+  btn.disabled = true;
+  btn.textContent = 'Connecting…';
+  $('menu-error').textContent = '';
+  const guest = new Guest();
+  try {
+    const { worldSeed, id } = await guest.join(code, name, { ...build });
+    startGuest(guest, worldSeed, id);
+  } catch (err) {
+    guest.leave();
+    btn.disabled = false;
+    btn.textContent = 'Join game';
+    $('menu-error').textContent = (err as Error).message;
+  }
 });
 
 // ---- the game --------------------------------------------------------------
 
-function start(opts: Parameters<typeof populate>[2]) {
-  $('menu').style.display = 'none';
-  music.start(); // inside the Play click, so browsers allow audio
+/** Single player, and the host of a multiplayer game. */
+function startLocal(opts: Parameters<typeof populate>[2]) {
   const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0);
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
+  const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
+  setupInvite(host);
+  run(sim, me, (input, step) => {
+    me.input = input.read(step);
+    ai.update(step);
+    sim.step(step);
+  }, { ai, host });
+}
+
+/** A guest draws the host's game and sends its input. */
+function startGuest(guest: Guest, worldSeed: number, id: number) {
+  const sim = new Sim(new World(worldSeed));
+  guest.sim = sim;
+  // Wait for the first snapshot so our own player exists.
+  const wait = () => {
+    const me = sim.player(id);
+    if (!me) {
+      requestAnimationFrame(wait);
+      return;
+    }
+    $('invite').style.display = 'none';
+    guest.onLost = (why) => {
+      $('result').innerHTML = `<h2>Disconnected</h2><p>${escapeHtml(why)}</p><p class="hint">Reload the page to play on your own.</p>`;
+      $('result').style.display = 'block';
+    };
+    let sendTimer = 0;
+    let pending: PlayerInput | null = null;
+    run(sim, me, (input, step) => {
+      const i = input.read(step);
+      // Keep one-shot actions until they are sent.
+      pending = pending ? { ...i, sense: pending.sense || i.sense, shove: pending.shove || i.shove } : i;
+      sendTimer -= step;
+      if (sendTimer <= 0) {
+        guest.sendInput(pending);
+        pending = null;
+        sendTimer = 1 / 30;
+      }
+      guest.smooth(sim, step);
+    }, { guest });
+  };
+  wait();
+}
+
+function setupInvite(host: Host) {
+  const panel = $('invite');
+  const btn = $<HTMLButtonElement>('invite-btn');
+  const out = $('invite-out');
+  const render = (link?: string) => {
+    if (link) {
+      out.innerHTML = `<input id="invite-link" readonly value="${escapeHtml(link)}"><button id="invite-copy">Copy</button>`;
+      $('invite-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          $('invite-copy').textContent = 'Copied';
+        } catch {
+          $<HTMLInputElement>('invite-link').select();
+        }
+      });
+    }
+    $('invite-status').textContent =
+      host.status === 'open'
+        ? `${host.guestCount} friend${host.guestCount === 1 ? '' : 's'} connected`
+        : host.status.startsWith('error')
+          ? `Could not start hosting (${host.status.slice(7)}). Multiplayer needs WebRTC and the PeerJS signaling server, which some previews and networks block. Try the game from its own web page.`
+          : '';
+  };
+  host.onChange = () => render();
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = 'Starting…';
+    try {
+      const link = await host.start();
+      btn.style.display = 'none';
+      render(link);
+    } catch {
+      btn.disabled = false;
+      btn.textContent = 'Invite friends';
+      render();
+    }
+  });
+  panel.style.display = 'block';
+}
+
+function run(
+  sim: Sim,
+  me: Player,
+  tick: (input: HumanInput, step: number) => void,
+  debug: Record<string, unknown>,
+) {
+  $('menu').style.display = 'none';
   const view = new WorldView($('app'), sim, me);
   view.cameraYaw = Math.atan2(sim.arena.center.x - me.pos.x, sim.arena.center.z - me.pos.z);
   const input = new HumanInput(view);
@@ -80,17 +196,20 @@ function start(opts: Parameters<typeof populate>[2]) {
 
   let paused = false;
   window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement) return;
     if (e.code === 'KeyH') $('help').classList.toggle('open');
-    if (e.code === 'KeyP') paused = !paused;
+    // Pausing a shared game would freeze everyone, so only single player can pause.
+    if (e.code === 'KeyP' && !debug.guest && !(debug.host as Host | undefined)?.guestCount) paused = !paused;
     if (e.code === 'KeyM') music.setMuted(!music.muted);
   });
 
   // Sound effects for what happens to or by the player, and the music's mood.
-  let heardEvents = 0;
-  let lastSense = me.sense;
+  let heardSeq = 0;
+  let lastSenseUntil = -1;
   const sounds = () => {
-    while (heardEvents < sim.events.length) {
-      const e = sim.events[heardEvents++];
+    for (const e of sim.events) {
+      if (e.seq <= heardSeq) continue;
+      heardSeq = e.seq;
       const [actor, other] = e.involves;
       const byMe = actor === me.id;
       const toMe = other === me.id;
@@ -104,15 +223,15 @@ function start(opts: Parameters<typeof populate>[2]) {
         : null;
       if (sfx) music.play(sfx);
     }
-    if (me.sense && me.sense !== lastSense) music.play('sense');
-    lastSense = me.sense;
+    if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
+    lastSenseUntil = me.sense ? me.sense.until : -1;
     const g = sim.game;
     music.mood = !g ? 'calm' : g.owner === me.id && g.timeLeft < 15 ? 'urgent' : 'hunt';
     $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
   };
 
   // Exposed for debugging in the browser console.
-  (window as unknown as { game: unknown }).game = { sim, ai, me, view, music };
+  (window as unknown as { game: unknown }).game = { sim, me, view, music, ...debug };
 
   const STEP = 1 / 60;
   let acc = 0;
@@ -123,9 +242,7 @@ function start(opts: Parameters<typeof populate>[2]) {
     if (!paused) {
       acc += dt;
       while (acc >= STEP) {
-        me.input = input.read(STEP);
-        ai.update(STEP);
-        sim.step(STEP);
+        tick(input, STEP);
         acc -= STEP;
       }
     }
