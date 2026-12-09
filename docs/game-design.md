@@ -208,7 +208,7 @@ A player gets the quest to stay alive for a set time, for example 2 hours. Takin
 
 ## Sport games
 
-Sport games are short, self-contained games played in dedicated arenas for Prestige. They give players something to do between quests and give each skill a showcase. They also stay true to open PvP: anyone can walk in and interfere.
+Sport games are short, self-contained games played in dedicated arenas for Prestige. They give players something to do between quests and give each skill a showcase. They also stay true to open PvP: anyone can walk in and interfere. They are the simpler sibling of the open-world sport quests under Quests: a fixed arena is easier to build and balance, so arena games can ship first and the open-world versions follow.
 
 ### Arena rules
 
@@ -234,7 +234,7 @@ Priority is a mix of how simple the game is to build and how well it shows off t
 | 7 | Egg relay | Carry a fragile item through an obstacle course without breaking it. Practice for transport quests. | Hauling, Jumping and landing, Running | Bump the carrier, throw things at the egg |
 | 8 | Target throwing | Throw knives, axes or bombs at moving targets. | Throwing, Sight | Move or destroy targets, shoot the thrower |
 | 9 | Cart race | Race carts or vehicles on a dirt track. Needs vehicles to be built first. | Driving, Repair | Damage carts, block the track, place explosives |
-| 10 | King of the hill | Teams hold a hilltop zone for as long as they can. A team sport and a fighting sport. | Melee attack, Blocking, Leadership | Third parties join in and attack both teams |
+| 10 | Treasure dig | Clues point to buried chests in a field. Dig up as many as you can before time runs out; wrong spots waste time. | Sixth sense: quests, Foraging, Endurance | Follow the digger and dig first, fill holes back in, plant fake chests |
 
 ### Open questions
 
