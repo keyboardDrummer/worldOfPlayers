@@ -1,0 +1,57 @@
+name: Flower hunt
+
+on:
+  pull_request:
+    paths: ['game/**', '.github/workflows/game.yml']
+  push:
+    branches: [main]
+    paths: ['game/**', '.github/workflows/game.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      # This repository uses SHA-256 object ids, which actions/checkout does not
+      # support (it initializes a SHA-1 repository), so clone with plain git.
+      - name: Check out
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          git clone --depth 1 --branch "$REF" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: game/dist
+
+  # Publishes the game to GitHub Pages from main. Needs Pages turned on with
+  # "GitHub Actions" as the source (repository Settings > Pages).
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
