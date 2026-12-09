@@ -1,7 +1,7 @@
 import { angleDiff, dist, heading, sub } from './sim/math';
 import { CLAIM_RANGE, GameResult, Player, Sim } from './sim/sim';
 import { senseCooldown, staminaMax } from './sim/skills';
-import { WorldView } from './render/view';
+import { WorldView, escapeHtml } from './render/view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -69,25 +69,29 @@ export class Hud {
       const owner = sim.player(g.owner)!;
       const mine = g.owner === me.id;
       this.status.innerHTML =
-        `<span class="dot" style="background:${hex(owner.color)}"></span><b>${mine ? 'Your' : `${owner.name}'s`} flower hunt</b>` +
+        `<span class="dot" style="background:${hex(owner.color)}"></span><b>${mine ? 'Your' : `${escapeHtml(owner.name)}'s`} flower hunt</b>` +
         ` · ${fmt(g.timeLeft)} · picked <b>${g.score}</b> · left ${remaining}` +
         (g.stolen || g.trampled ? ` · stolen ${g.stolen} · trampled ${g.trampled}` : '') +
-        (g.awayTime > 0 ? ` · <span class="warn">${mine ? 'you are' : `${owner.name} is`} outside the orchard, times out in ${fmt(15 - g.awayTime)}</span>` : '');
+        (g.awayTime > 0 ? ` · <span class="warn">${mine ? 'you are' : `${escapeHtml(owner.name)} is`} outside the hunt area, times out in ${fmt(15 - g.awayTime)}</span>` : '');
     } else if (sim.time < sim.arenaFreeAt) {
-      this.status.textContent = 'The orchard is resting…';
+      this.status.textContent = 'A new flower hunt is getting ready…';
     } else {
-      this.status.innerHTML = 'The orchard is <b>free</b>. Start a flower hunt at the marker stone.';
+      const d = Math.round(dist(me.pos, sim.arena.center));
+      this.status.innerHTML =
+        d > sim.arena.radius
+          ? `A flower hunt is <b>free</b> ${d} m away. Follow the green light beam.`
+          : 'This flower hunt is <b>free</b>. Start it at the marker stone in the middle.';
     }
 
     // Contextual prompt.
     let prompt = '';
-    if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to claim the orchard and start a flower hunt';
+    if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
     else if (me.pickTarget !== null) prompt = g && g.owner !== me.id ? 'Stealing…' : 'Picking…';
     else if (sim.growingFlowers().some((f) => sim.canSee(me, f) && dist(f.pos, me.pos) <= 1.6))
       prompt = g && g.owner !== me.id ? 'Hold <kbd>E</kbd> to steal this flower' : 'Hold <kbd>E</kbd> to pick';
-    else if (!g && dist(me.pos, sim.world.marker) < CLAIM_RANGE + 4) prompt = 'Walk up to the marker stone';
+    else if (!g && dist(me.pos, sim.arena.center) < CLAIM_RANGE + 4) prompt = 'Walk up to the marker stone';
     else if (g && g.owner !== me.id && sim.inArena(me.pos))
-      prompt = 'Someone else holds the orchard. You can still steal, trample (sprint) or shove (<kbd>F</kbd>)';
+      prompt = 'This is someone else\'s hunt. You can still steal, trample (sprint) or shove (<kbd>F</kbd>)';
     this.prompt.innerHTML = prompt;
     this.prompt.style.display = prompt ? 'block' : 'none';
 
@@ -109,7 +113,7 @@ export class Hud {
       rows
         .map(
           (p, i) =>
-            `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${p.name}</span><span class="val">★ ${p.prestige}</span></div>`,
+            `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${escapeHtml(p.name)}</span><span class="val">★ ${p.prestige}</span></div>`,
         )
         .join('');
 
@@ -124,62 +128,131 @@ export class Hud {
 
   private showResult(r: GameResult) {
     const reason =
-      r.reason === 'abandoned' ? 'Timed out: you left the orchard.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
+      r.reason === 'abandoned' ? 'Timed out: you left the hunt area.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
     this.result.innerHTML =
       `<h2>Flower hunt over</h2><p>${reason}</p>` +
       `<p>You picked <b>${r.score}</b> flowers. Others stole ${r.stolen} and trampled ${r.trampled}.</p>` +
       `<p class="big">+${r.prestige} Prestige</p>` +
-      '<p class="hint">The orchard is free again in a moment. Start another hunt, or go and spoil someone else\'s.</p>';
+      '<p class="hint">The next hunt is somewhere else: follow the light beam. Start it yourself, or go and spoil someone else\'s.</p>';
     this.result.style.display = 'block';
     setTimeout(() => (this.result.style.display = 'none'), 7000);
   }
 
+  /** The whole landscape drawn once: hills shaded, water blue, bridges brown. */
+  private terrainImage: HTMLCanvasElement | null = null;
+  private terrain(): HTMLCanvasElement {
+    if (this.terrainImage) return this.terrainImage;
+    const w = this.sim.world;
+    const n = w.halfSize * 2;
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const ctx = c.getContext('2d')!;
+    const img = ctx.createImageData(n, n);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const x = i - w.halfSize;
+        const z = j - w.halfSize;
+        const k = (j * n + i) * 4;
+        if (w.isWater({ x, z })) {
+          img.data.set([63, 143, 208, 255], k);
+          continue;
+        }
+        const h = w.terrainAt(x, z);
+        const shade = w.terrainAt(x - 1, z - 1) - h; // light from the north-west
+        const l = Math.max(0.6, Math.min(1.3, 1 + h * 0.02 + shade * 0.25));
+        img.data.set([110 * l, 165 * l, 75 * l, 255], k);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    ctx.fillStyle = 'rgba(30,70,30,0.5)';
+    for (const t of w.trees) ctx.fillRect(t.pos.x + w.halfSize - 1, t.pos.z + w.halfSize - 1, 2, 2);
+    ctx.fillStyle = '#9a8f80';
+    for (const b of w.boulders) ctx.fillRect(b.pos.x + w.halfSize - b.radius, b.pos.z + w.halfSize - b.radius, b.radius * 2, b.radius * 2);
+    ctx.strokeStyle = '#8a6a42';
+    ctx.lineWidth = 3;
+    for (const b of w.bridges) {
+      ctx.beginPath();
+      ctx.moveTo(b.center.x - (b.dir.x * b.length) / 2 + w.halfSize, b.center.z - (b.dir.z * b.length) / 2 + w.halfSize);
+      ctx.lineTo(b.center.x + (b.dir.x * b.length) / 2 + w.halfSize, b.center.z + (b.dir.z * b.length) / 2 + w.halfSize);
+      ctx.stroke();
+    }
+    this.terrainImage = c;
+    return c;
+  }
+
+  /** A map of the area around you, north up, with the hunt area and everyone on it. */
   private drawMinimap() {
     const c = this.minimap;
     const ctx = c.getContext('2d')!;
-    const w = this.sim.world;
+    const sim = this.sim;
+    const w = sim.world;
+    const me = this.me;
     const size = c.width;
-    const range = w.arenaRadius + 14;
+    const range = 70; // meters from the center of the map to its edge
     const s = size / (range * 2);
-    const tx = (x: number) => size / 2 + (x - w.arenaCenter.x) * s;
-    const tz = (z: number) => size / 2 + (z - w.arenaCenter.z) * s;
+    const cx = me.pos.x;
+    const cz = me.pos.z;
+    const tx = (x: number) => size / 2 + (x - cx) * s;
+    const tz = (z: number) => size / 2 + (z - cz) * s;
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = 'rgba(40,70,30,0.75)';
+    ctx.fillStyle = '#1d2a16';
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#86bb55';
+    ctx.drawImage(this.terrain(), cx - range + w.halfSize, cz - range + w.halfSize, range * 2, range * 2, 0, 0, size, size);
+
+    // The hunt area.
+    const a = sim.arena;
+    const owner = sim.game ? sim.player(sim.game.owner) : undefined;
+    ctx.strokeStyle = owner ? hex(owner.color) : '#ffffff';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(tx(w.arenaCenter.x), tz(w.arenaCenter.z), w.arenaRadius * s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#2f6b2a';
-    for (const b of w.bushes) {
-      ctx.beginPath();
-      ctx.arc(tx(b.pos.x), tz(b.pos.z), Math.max(1.5, b.radius * s), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#ddd';
-    ctx.fillRect(tx(w.marker.x) - 3, tz(w.marker.z) - 3, 6, 6);
-    for (const f of this.sim.growingFlowers()) {
-      if (!this.sim.canSee(this.me, f)) continue;
+    ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = owner ? hex(owner.color) : '#55cc55';
+    ctx.fillRect(tx(a.center.x) - 3, tz(a.center.z) - 3, 6, 6);
+
+    for (const f of sim.growingFlowers()) {
+      if (!sim.canSee(me, f)) continue;
       ctx.fillStyle = hex(f.color);
       ctx.beginPath();
       ctx.arc(tx(f.pos.x), tz(f.pos.z), 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (const p of this.sim.players) {
+    for (const p of sim.players) {
       ctx.fillStyle = hex(p.color);
-      ctx.strokeStyle = p.id === this.me.id ? '#000' : 'rgba(0,0,0,0.4)';
-      ctx.lineWidth = p.id === this.me.id ? 2 : 1;
+      ctx.strokeStyle = p.id === me.id ? '#000' : 'rgba(0,0,0,0.4)';
+      ctx.lineWidth = p.id === me.id ? 2 : 1;
       ctx.beginPath();
-      ctx.arc(tx(p.pos.x), tz(p.pos.z), p.id === this.me.id ? 4.5 : 3.5, 0, Math.PI * 2);
+      ctx.arc(tx(p.pos.x), tz(p.pos.z), p.id === me.id ? 4.5 : 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
     // View direction.
-    const m = this.me;
     ctx.strokeStyle = '#fff';
     ctx.beginPath();
-    ctx.moveTo(tx(m.pos.x), tz(m.pos.z));
-    ctx.lineTo(tx(m.pos.x) + Math.sin(this.view.cameraYaw) * 14, tz(m.pos.z) + Math.cos(this.view.cameraYaw) * 14);
+    ctx.moveTo(tx(me.pos.x), tz(me.pos.z));
+    ctx.lineTo(tx(me.pos.x) + Math.sin(this.view.cameraYaw) * 14, tz(me.pos.z) + Math.cos(this.view.cameraYaw) * 14);
     ctx.stroke();
+
+    // When the hunt area is off the map, point to it from the edge.
+    const dx = a.center.x - cx;
+    const dz = a.center.z - cz;
+    const d = Math.hypot(dx, dz);
+    if (d > range - 4) {
+      const ex = size / 2 + (dx / d) * (size / 2 - 10);
+      const ez = size / 2 + (dz / d) * (size / 2 - 10);
+      ctx.save();
+      ctx.translate(ex, ez);
+      ctx.rotate(Math.atan2(dz, dx));
+      ctx.fillStyle = owner ? hex(owner.color) : '#55cc55';
+      ctx.strokeStyle = '#000';
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-6, -6);
+      ctx.lineTo(-6, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 }

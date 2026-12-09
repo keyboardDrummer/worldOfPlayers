@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World of Players: Flower hunt</title>
-    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You claim a blossoming low-poly orchard, then search for flowers hidden in the grass and bushes against a 90-second timer while AI players race you for them and steal, trample and shove, to generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
+    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You roam a low-poly landscape of hills, streams, bridges and boulders, claim a hunt area at its marker stone, then search for flowers hidden in the grass and bushes against a 90-second timer while AI players race you for them and steal, trample and shove, to generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
   </head>
   <body>
     <div id="app"></div>
@@ -13,8 +13,9 @@
       <div class="card">
         <h1>Flower hunt</h1>
         <p class="lead">
-          The first sport game of World of Players. Claim the orchard at the marker stone, then find and pick as many
-          hidden flowers as you can in 90 seconds. Every flower you pick pays Prestige. It is free for all: while you hunt,
+          The first sport game of World of Players. Follow the light beam to the hunt area, press E at the marker stone in
+          its middle, then find and pick as many hidden flowers as you can in 90 seconds. After every hunt the next one
+          appears somewhere else in the landscape. Every flower you pick pays Prestige. It is free for all: while you hunt,
           anyone can walk in to steal flowers, trample them or shove you. Nobody gets hurt: sports never involve killing.
         </p>
         <label>Name <input id="name" value="Remy" maxlength="16" /></label>
@@ -51,14 +52,15 @@
       <div id="help">
         <h3>How to play</h3>
         <ul>
-          <li>Walk to the <b>marker stone</b> at the orchard gate and press <kbd>E</kbd> to claim the orchard. It is free for all: there are no teams.</li>
-          <li>Only one hunt runs at a time. When someone else holds the orchard, you can still go in and steal, trample or shove.</li>
+          <li>Follow the green <b>light beam</b> to the hunt area and press <kbd>E</kbd> at the marker stone in its middle. It is free for all: there are no teams.</li>
+          <li>Only one hunt runs at a time. When someone else is hunting, you can still go in and steal, trample or shove.</li>
+          <li>After a hunt ends, the next one appears somewhere else. Streams can only be crossed at bridges, and hills slow you down.</li>
           <li><b>Sight</b>: you only see flowers within range. Flowers hidden in bushes show as a sparkle only when you are close.</li>
           <li><b>Sixth sense</b> (<kbd>Q</kbd>): a beam of light marks the nearest flower for a few seconds.</li>
           <li><b>Running</b> (<kbd>Shift</kbd>): sprint, but sprinting over a flower in the open tramples it, yours included.</li>
           <li>Hold <kbd>E</kbd> near a flower to pick it. A shove (<kbd>F</kbd>) interrupts picking.</li>
           <li>You earn 10 Prestige per flower you pick in your own hunt. A flower stolen from someone else's hunt pays the thief 5.</li>
-          <li>If you leave the orchard for 15 seconds during your hunt, it times out and pays nothing.</li>
+          <li>If you leave the hunt area for 15 seconds during your hunt, it times out and pays nothing.</li>
           <li><kbd>M</kbd> turns the music on or off.</li>
         </ul>
         <p class="small">Press <kbd>H</kbd> to close.</p>

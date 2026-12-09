@@ -7,7 +7,7 @@ import { AIDirector } from './sim/ai';
 import { AI_PLAYERS, populate } from './sim/roster';
 import { Sim } from './sim/sim';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
-import { buildWorld } from './sim/world';
+import { World } from './sim/world';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -45,7 +45,7 @@ const renderRoster = () => {
   const n = Number($<HTMLSelectElement>('bots').value);
   $('roster-help').innerHTML = n
     ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
-    : 'Just you in the orchard.';
+    : 'Just you in the landscape.';
 };
 $('bots').addEventListener('change', renderRoster);
 renderRoster();
@@ -69,10 +69,11 @@ $('start').addEventListener('click', () => {
 function start(opts: Parameters<typeof populate>[2]) {
   $('menu').style.display = 'none';
   music.start(); // inside the Play click, so browsers allow audio
-  const sim = new Sim(buildWorld(), (Math.random() * 1e9) | 0);
+  const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0);
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
   const view = new WorldView($('app'), sim, me);
+  view.cameraYaw = Math.atan2(sim.arena.center.x - me.pos.x, sim.arena.center.z - me.pos.z);
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);

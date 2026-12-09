@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { Rng, dist } from '../sim/math';
+import { Rng, dist, heading } from '../sim/math';
 import { Flower, PICK_TIME, Player, Sim } from '../sim/sim';
-import { WorldLayout } from '../sim/world';
+import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 
@@ -18,6 +18,7 @@ interface FlowerView {
   root: THREE.Group;
   sparkle: THREE.Sprite | null;
   shown: number; // 0..1 fade
+  trampled: boolean;
 }
 
 /** Draws the simulation with three.js. Owns no game state. */
@@ -25,16 +26,21 @@ export class WorldView {
   readonly renderer: THREE.WebGLRenderer;
   readonly labels: CSS2DRenderer;
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
-  cameraYaw = Math.PI; // looking toward -z (into the orchard) from the spawn
+  readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 600);
+  cameraYaw = Math.PI;
   cameraPitch = 0.42;
   cameraDistance = 9;
 
   private players = new Map<number, PlayerView>();
   private flowers = new Map<number, FlowerView>();
+  private sun!: THREE.DirectionalLight;
+  private marker = new THREE.Group();
   private markerRing!: THREE.Mesh;
   private markerFlag!: THREE.Mesh;
-  private beam!: THREE.Mesh;
+  private beacon!: THREE.Mesh;
+  private boundary: THREE.Mesh | null = null;
+  private boundaryArena = -1;
+  private senseBeam!: THREE.Mesh;
   private sparkleTexture = makeSparkleTexture();
   private flowerParts = {
     stem: new THREE.CylinderGeometry(0.025, 0.03, 0.4, 5),
@@ -44,8 +50,8 @@ export class WorldView {
     centerMat: new THREE.MeshLambertMaterial({ color: 0xffe066 }),
   };
   private trampledMat = new THREE.MeshLambertMaterial({ color: 0x6b5b3a });
-  /** Tree crowns as spheres, so the camera can avoid ending up behind one. */
-  private crowns: { c: THREE.Vector3; r: number }[] = [];
+  /** Tree crowns and boulders as spheres, so the camera can avoid ending up behind one. */
+  private occluders: { c: THREE.Vector3; r: number }[] = [];
 
   constructor(
     container: HTMLElement,
@@ -80,167 +86,117 @@ export class WorldView {
 
   // ---- static world --------------------------------------------------------
 
-  private buildStatic(w: WorldLayout) {
+  private buildStatic(w: World) {
     const s = this.scene;
     s.background = new THREE.Color(0xa9d6f5);
-    s.fog = new THREE.Fog(0xa9d6f5, 60, 160);
+    s.fog = new THREE.Fog(0xa9d6f5, 70, 230);
 
     s.add(new THREE.HemisphereLight(0xdff1ff, 0x4f6b2f, 1.4));
-    const sun = new THREE.DirectionalLight(0xfff2d6, 2.2);
-    sun.position.set(30, 50, 20);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    const sc = sun.shadow.camera;
-    sc.left = sc.bottom = -45;
-    sc.right = sc.top = 45;
-    sc.far = 150;
-    sun.shadow.bias = -0.0005;
-    s.add(sun);
+    this.sun = new THREE.DirectionalLight(0xfff2d6, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -40;
+    sc.right = sc.top = 40;
+    sc.far = 200;
+    this.sun.shadow.bias = -0.0005;
+    s.add(this.sun, this.sun.target);
 
-    // Ground, meadow and path.
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(w.halfSize * 2 + 80, w.halfSize * 2 + 80),
-      new THREE.MeshLambertMaterial({ color: 0x6fa548 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    s.add(ground);
-    const meadow = new THREE.Mesh(
-      new THREE.CircleGeometry(w.arenaRadius, 64),
-      new THREE.MeshLambertMaterial({ color: 0x86bb55 }),
-    );
-    meadow.rotation.x = -Math.PI / 2;
-    meadow.position.set(w.arenaCenter.x, 0.01, w.arenaCenter.z);
-    meadow.receiveShadow = true;
-    s.add(meadow);
-    const path = new THREE.Mesh(
-      new THREE.PlaneGeometry(3, w.halfSize - w.arenaRadius),
-      new THREE.MeshLambertMaterial({ color: 0xb59b6a }),
-    );
-    path.rotation.x = -Math.PI / 2;
-    path.position.set(0, 0.015, w.arenaRadius + (w.halfSize - w.arenaRadius) / 2);
-    path.receiveShadow = true;
-    s.add(path);
+    s.add(this.buildTerrain(w));
+    // Plain meadow beyond the edge of the map, so the world does not end in the sky.
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), lambert(0x6f9f49));
+    outer.rotation.x = -Math.PI / 2;
+    outer.position.y = -3;
+    s.add(outer);
+    s.add(this.buildWater(w));
+    for (const b of w.bridges) s.add(this.buildBridge(b));
 
-    // Low fence posts around the orchard, with a gate by the marker.
-    const postGeo = new THREE.BoxGeometry(0.18, 0.8, 0.18);
-    const railGeo = new THREE.BoxGeometry(0.08, 0.08, 1);
-    const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a42 });
-    const posts: THREE.Matrix4[] = [];
-    const rails: THREE.Matrix4[] = [];
-    const n = Math.round((2 * Math.PI * w.arenaRadius) / 3);
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      const da = Math.abs(((a - w.gateAngle + Math.PI) % (Math.PI * 2)) - Math.PI);
-      if (da < 0.09) continue;
-      const x = w.arenaCenter.x + Math.sin(a) * w.arenaRadius;
-      const z = w.arenaCenter.z + Math.cos(a) * w.arenaRadius;
-      posts.push(new THREE.Matrix4().makeTranslation(x, 0.4, z));
-      const a2 = ((i + 0.5) / n) * Math.PI * 2;
-      const da2 = Math.abs(((a2 - w.gateAngle + Math.PI) % (Math.PI * 2)) - Math.PI);
-      if (da2 < 0.12) continue;
-      const m = new THREE.Matrix4()
-        .makeRotationY(a2 + Math.PI / 2)
-        .scale(new THREE.Vector3(1, 1, (2 * Math.PI * w.arenaRadius) / n))
-        .setPosition(w.arenaCenter.x + Math.sin(a2) * w.arenaRadius, 0.6, w.arenaCenter.z + Math.cos(a2) * w.arenaRadius);
-      rails.push(m);
-    }
-    s.add(instanced(postGeo, wood, posts, true));
-    s.add(instanced(railGeo, wood, rails, true));
-
-    // Trees: orchard trees blossom pink, wild trees are dark green.
-    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 1, 7);
-    const crownGeo = new THREE.IcosahedronGeometry(1, 1);
-    const bark = new THREE.MeshLambertMaterial({ color: 0x6b4a2b });
-    const blossom = new THREE.MeshLambertMaterial({ color: 0xf6c4d8, flatShading: true });
-    const leaves = new THREE.MeshLambertMaterial({ color: 0x3f7a35, flatShading: true });
-    const trunks: THREE.Matrix4[] = [];
-    const orchardCrowns: THREE.Matrix4[] = [];
-    const wildCrowns: THREE.Matrix4[] = [];
     const rng = new Rng(42);
+    const rot = () => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng.range(0, 6), 0));
+
+    // Trees: blossom trees in the open, dark green ones in groves.
+    const trunks: THREE.Matrix4[] = [];
+    const blossomCrowns: THREE.Matrix4[] = [];
+    const leafCrowns: THREE.Matrix4[] = [];
     for (const t of w.trees) {
+      const y = w.terrainAt(t.pos.x, t.pos.z) - 0.1;
       const trunkH = t.height * 0.45;
       const k = t.trunkRadius / 0.3;
-      trunks.push(
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(t.pos.x, trunkH / 2, t.pos.z),
-          new THREE.Quaternion(),
-          new THREE.Vector3(k, trunkH, k),
-        ),
-      );
-      const r = t.inOrchard ? t.height * 0.42 : t.height * 0.38;
-      const crown = new THREE.Matrix4().compose(
-        new THREE.Vector3(t.pos.x, trunkH + r * 0.7, t.pos.z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng.range(0, 6), 0)),
-        new THREE.Vector3(r, r * 0.85, r),
-      );
-      (t.inOrchard ? orchardCrowns : wildCrowns).push(crown);
-      this.crowns.push({ c: new THREE.Vector3(t.pos.x, trunkH + r * 0.7, t.pos.z), r: r * 0.95 });
+      trunks.push(compose(t.pos.x, y + trunkH / 2, t.pos.z, new THREE.Quaternion(), k, trunkH, k));
+      const r = t.blossom ? t.height * 0.42 : t.height * 0.38;
+      const cy = y + trunkH + r * 0.7;
+      (t.blossom ? blossomCrowns : leafCrowns).push(compose(t.pos.x, cy, t.pos.z, rot(), r, r * 0.85, r));
+      this.occluders.push({ c: new THREE.Vector3(t.pos.x, cy, t.pos.z), r: r * 0.95 });
     }
-    s.add(instanced(trunkGeo, bark, trunks, true));
-    s.add(instanced(crownGeo, blossom, orchardCrowns, true));
-    s.add(instanced(crownGeo, leaves, wildCrowns, true));
+    s.add(instanced(new THREE.CylinderGeometry(0.22, 0.32, 1, 7), lambert(0x6b4a2b), trunks, true));
+    const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+    s.add(instanced(crownGeo, lambert(0xf6c4d8, true), blossomCrowns, true));
+    s.add(instanced(crownGeo, lambert(0x3f7a35, true), leafCrowns, true));
 
-    // Bushes: where flowers hide.
-    const bushMat = new THREE.MeshLambertMaterial({ color: 0x2f6b2a, flatShading: true });
+    // Boulders.
+    const boulders = w.boulders.map((b) => {
+      const y = w.terrainAt(b.pos.x, b.pos.z);
+      this.occluders.push({ c: new THREE.Vector3(b.pos.x, y + b.height * 0.4, b.pos.z), r: b.radius * 0.9 });
+      return compose(b.pos.x, y + b.height * 0.25, b.pos.z, rot(), b.radius, b.height, b.radius);
+    });
+    s.add(instanced(new THREE.DodecahedronGeometry(1, 0), lambert(0x8f8b82, true), boulders, true));
+
+    // Bushes, where flowers hide.
     const bushes = w.bushes.map((b) =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(b.pos.x, b.radius * 0.55, b.pos.z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng.range(0, 6), 0)),
-        new THREE.Vector3(b.radius, b.radius * 0.75, b.radius),
-      ),
+      compose(b.pos.x, w.terrainAt(b.pos.x, b.pos.z) + b.radius * 0.5, b.pos.z, rot(), b.radius, b.radius * 0.75, b.radius),
     );
-    s.add(instanced(new THREE.IcosahedronGeometry(1, 1), bushMat, bushes, true));
+    s.add(instanced(new THREE.IcosahedronGeometry(1, 1), lambert(0x2f6b2a, true), bushes, true));
 
-    // Grass tufts to break up the ground.
+    // Grass tufts.
     const tufts: THREE.Matrix4[] = [];
-    for (let i = 0; i < 2500; i++) {
+    for (let i = 0; i < 14000; i++) {
       const x = rng.range(-w.halfSize, w.halfSize);
       const z = rng.range(-w.halfSize, w.halfSize);
+      if (w.isWater({ x, z })) continue;
       const h = rng.range(0.15, 0.35);
-      tufts.push(
-        new THREE.Matrix4().compose(
-          new THREE.Vector3(x, h / 2, z),
-          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng.range(0, 6), 0)),
-          new THREE.Vector3(1, h, 1),
-        ),
-      );
+      tufts.push(compose(x, w.terrainAt(x, z) + h / 2, z, rot(), 1, h, 1));
     }
-    s.add(instanced(new THREE.ConeGeometry(0.07, 1, 4), new THREE.MeshLambertMaterial({ color: 0x5c9a3c }), tufts, false));
+    s.add(instanced(new THREE.ConeGeometry(0.07, 1, 4), lambert(0x5c9a3c), tufts, false));
 
-    // The arena marker: a stone with a flag that shows who holds the orchard.
-    const stone = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.5, 0.65, 1.2, 8),
-      new THREE.MeshLambertMaterial({ color: 0x9a9a92, flatShading: true }),
-    );
-    stone.position.set(w.marker.x, 0.6, w.marker.z);
+    // The marker stone sits in the middle of the current hunt area.
+    const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 1.2, 8), lambert(0x9a9a92, true));
+    stone.position.y = 0.5;
     stone.castShadow = true;
-    s.add(stone);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2), wood);
-    pole.position.set(w.marker.x, 2.2, w.marker.z);
-    s.add(pole);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2), lambert(0x8a6a42));
+    pole.position.y = 2.1;
     this.markerFlag = new THREE.Mesh(
       new THREE.PlaneGeometry(1.2, 0.7),
       new THREE.MeshLambertMaterial({ color: 0x55cc55, side: THREE.DoubleSide }),
     );
-    this.markerFlag.position.set(w.marker.x + 0.62, 3.4, w.marker.z);
-    s.add(this.markerFlag);
+    this.markerFlag.position.set(0.62, 3.3, 0);
     this.markerRing = new THREE.Mesh(
       new THREE.RingGeometry(2.2, 2.6, 48),
-      new THREE.MeshBasicMaterial({ color: 0x55cc55, transparent: true, opacity: 0.7 }),
+      new THREE.MeshBasicMaterial({ color: 0x55cc55, transparent: true, opacity: 0.7, depthWrite: false }),
     );
     this.markerRing.rotation.x = -Math.PI / 2;
-    this.markerRing.position.set(w.marker.x, 0.03, w.marker.z);
-    s.add(this.markerRing);
+    this.markerRing.position.y = 0.12;
+    this.beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.6, 0.6, 120, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x55cc55,
+        transparent: true,
+        opacity: 0.25,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.beacon.position.y = 60;
     const sign = document.createElement('div');
     sign.className = 'marker-label';
     sign.textContent = 'Flower hunt';
     const signObj = new CSS2DObject(sign);
-    signObj.position.set(w.marker.x, 4.3, w.marker.z);
-    s.add(signObj);
+    signObj.position.y = 4.2;
+    this.marker.add(stone, pole, this.markerFlag, this.markerRing, this.beacon, signObj);
+    s.add(this.marker);
 
     // Sixth sense beam.
-    this.beam = new THREE.Mesh(
+    this.senseBeam = new THREE.Mesh(
       new THREE.CylinderGeometry(0.25, 0.25, 30, 12, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xffe9a8,
@@ -250,8 +206,142 @@ export class WorldView {
         depthWrite: false,
       }),
     );
-    this.beam.visible = false;
-    s.add(this.beam);
+    this.senseBeam.visible = false;
+    s.add(this.senseBeam);
+  }
+
+  private buildTerrain(w: World): THREE.Mesh {
+    const size = w.halfSize * 2;
+    const geo = new THREE.PlaneGeometry(size, size, size, size); // one vertex per meter
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const grass = new THREE.Color(0x7cb350);
+    const lush = new THREE.Color(0x5e9a3e);
+    const dry = new THREE.Color(0xa7b85a);
+    const rock = new THREE.Color(0x8c8577);
+    const mud = new THREE.Color(0x9c8a5e);
+    const bed = new THREE.Color(0x6f6650);
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = w.terrainAt(x, z);
+      pos.setY(i, y);
+      const slope =
+        Math.abs(w.terrainAt(x + 1, z) - w.terrainAt(x - 1, z)) + Math.abs(w.terrainAt(x, z + 1) - w.terrainAt(x, z - 1));
+      const sd = w.streamDistAt({ x, z });
+      c.copy(grass).lerp(y > 4 ? dry : lush, Math.min(1, Math.abs(y - 1) / 10));
+      if (slope > 1.1) c.lerp(rock, Math.min(1, (slope - 1.1) * 1.2));
+      if (sd < STREAM_HALF_WIDTH + 2.5) c.lerp(sd < STREAM_HALF_WIDTH ? bed : mud, sd < STREAM_HALF_WIDTH ? 1 : 0.7);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildWater(w: World): THREE.Group {
+    const group = new THREE.Group();
+    const mat = new THREE.MeshPhongMaterial({
+      color: 0x3f8fd0,
+      transparent: true,
+      opacity: 0.82,
+      shininess: 90,
+      specular: 0x99ccff,
+      side: THREE.DoubleSide,
+    });
+    for (const s of w.streams) {
+      const half = STREAM_HALF_WIDTH + 0.8;
+      const verts: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i < s.points.length; i++) {
+        const a = s.points[Math.max(0, i - 1)];
+        const b = s.points[Math.min(s.points.length - 1, i + 1)];
+        const tx = b.x - a.x;
+        const tz = b.z - a.z;
+        const l = Math.hypot(tx, tz) || 1;
+        const nx = -tz / l;
+        const nz = tx / l;
+        const p = s.points[i];
+        const y = s.waterY[i];
+        verts.push(p.x + nx * half, y, p.z + nz * half, p.x - nx * half, y, p.z - nz * half);
+        if (i > 0) {
+          const k = i * 2;
+          idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      group.add(new THREE.Mesh(geo, mat));
+    }
+    return group;
+  }
+
+  private buildBridge(b: Bridge): THREE.Group {
+    const g = new THREE.Group();
+    const wood = lambert(0x8a6a42);
+    const dark = lambert(0x6b4f30);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(b.width, 0.25, b.length), wood);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    g.add(deck);
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, b.length), dark);
+      rail.position.set((side * b.width) / 2, 0.85, 0);
+      g.add(rail);
+      for (let t = -b.length / 2 + 0.3; t <= b.length / 2; t += 2) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1.6, 0.15), dark);
+        post.position.set((side * b.width) / 2, 0.1, t);
+        g.add(post);
+      }
+    }
+    g.position.set(b.center.x, (b.yA + b.yB) / 2, b.center.z);
+    g.rotation.order = 'YXZ';
+    g.rotation.y = heading(b.dir);
+    g.rotation.x = -Math.atan2(b.yB - b.yA, b.length);
+    return g;
+  }
+
+  /** A soft glowing ring on the ground marks the edge of the hunt area (no fence). */
+  private updateBoundary(a: Arena) {
+    if (this.boundaryArena === a.id) return;
+    this.boundaryArena = a.id;
+    if (this.boundary) {
+      this.scene.remove(this.boundary);
+      this.boundary.geometry.dispose();
+    }
+    const w = this.sim.world;
+    const verts: number[] = [];
+    const idx: number[] = [];
+    const n = 160;
+    for (let i = 0; i <= n; i++) {
+      const ang = (i / n) * Math.PI * 2;
+      for (const r of [a.radius - 0.3, a.radius + 0.3]) {
+        const x = a.center.x + Math.sin(ang) * r;
+        const z = a.center.z + Math.cos(ang) * r;
+        verts.push(x, w.groundAt({ x, z }) + 0.1, z);
+      }
+      if (i > 0) {
+        const k = i * 2;
+        idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(idx);
+    this.boundary = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.scene.add(this.boundary);
+    this.marker.position.set(a.center.x, w.terrainAt(a.center.x, a.center.z), a.center.z);
   }
 
   // ---- dynamic -------------------------------------------------------------
@@ -261,18 +351,15 @@ export class WorldView {
     if (pv) return pv;
     const root = new THREE.Group();
     const body = new THREE.Group();
-    const torso = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.33, 0.75, 4, 10),
-      new THREE.MeshLambertMaterial({ color: p.color }),
-    );
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.33, 0.75, 4, 10), lambert(p.color));
     torso.position.y = 0.72;
     torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), new THREE.MeshLambertMaterial({ color: 0xf1c9a5 }));
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), lambert(0xf1c9a5));
     head.position.y = 1.5;
     head.castShadow = true;
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.14), new THREE.MeshLambertMaterial({ color: 0xd9a888 }));
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.14), lambert(0xd9a888));
     nose.position.set(0, 1.5, 0.25);
-    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.3, 10), new THREE.MeshLambertMaterial({ color: p.color }));
+    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.3, 10), lambert(p.color));
     hat.position.y = 1.78;
     body.add(torso, head, nose, hat);
     root.add(body);
@@ -294,9 +381,21 @@ export class WorldView {
     return pv;
   }
 
+  /** Removes a player's model, for example when a multiplayer guest leaves. */
+  removePlayer(id: number) {
+    const pv = this.players.get(id);
+    if (!pv) return;
+    pv.root.traverse((o) => {
+      if (o instanceof CSS2DObject) o.element.remove();
+    });
+    this.scene.remove(pv.root);
+    this.players.delete(id);
+  }
+
   private flowerView(f: Flower): FlowerView {
     let fv = this.flowers.get(f.id);
     if (fv) return fv;
+    const ground = this.sim.world.terrainAt(f.pos.x, f.pos.z);
     const root = new THREE.Group();
     const parts = this.flowerParts;
     const stem = new THREE.Mesh(parts.stem, parts.stemMat);
@@ -313,11 +412,11 @@ export class WorldView {
     const center = new THREE.Mesh(parts.center, parts.centerMat);
     center.position.y = 0.44;
     root.add(center);
-    root.position.set(f.pos.x, 0, f.pos.z);
+    root.position.set(f.pos.x, ground, f.pos.z);
     root.scale.setScalar(0.001);
     let sparkle: THREE.Sprite | null = null;
     if (f.hidden) {
-      // Hidden flowers are inside bushes: show a sparkle above the bush when spotted.
+      // Hidden flowers are inside bushes: a sparkle above the bush shows when spotted.
       sparkle = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.sparkleTexture,
@@ -328,23 +427,23 @@ export class WorldView {
         }),
       );
       sparkle.scale.setScalar(0.001);
-      sparkle.position.set(f.pos.x, 1.9, f.pos.z);
+      sparkle.position.set(f.pos.x, ground + 1.9, f.pos.z);
       this.scene.add(sparkle);
     }
     this.scene.add(root);
-    fv = { root, sparkle, shown: 0 };
+    fv = { root, sparkle, shown: 0, trampled: false };
     this.flowers.set(f.id, fv);
     return fv;
   }
 
   update(dt: number, time: number) {
     const sim = this.sim;
+    const w = sim.world;
     const me = this.viewer;
 
-    // Players.
     for (const p of sim.players) {
       const pv = this.playerView(p);
-      pv.root.position.set(p.pos.x, 0, p.pos.z);
+      pv.root.position.set(p.pos.x, w.groundAt(p.pos), p.pos.z);
       pv.root.rotation.y = p.facing;
       const speed = Math.hypot(p.vel.x, p.vel.z);
       pv.bob += dt * speed * 2.2;
@@ -353,33 +452,35 @@ export class WorldView {
       pv.body.rotation.x = p.stagger > 0 ? -0.5 * (p.stagger / 0.9) : picking ? 0.35 : p.sprinting ? 0.18 : 0;
       const owner = sim.isOwner(p);
       pv.label.innerHTML =
-        `<span class="dot" style="background:${hex(p.color)}"></span>${p.name}` +
+        `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
         ` <span class="prestige">★ ${p.prestige}</span>` +
         (owner ? ' <span class="tag">hunting</span>' : '');
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
     }
+    for (const id of [...this.players.keys()]) if (!sim.player(id)) this.removePlayer(id);
 
-    // Flowers: shown only if the human can perceive them (Sight / Sixth sense).
+    // Flowers: shown only if the viewer can perceive them (Sight / Sixth sense).
     const live = new Set<number>();
     for (const f of sim.flowers) {
       live.add(f.id);
       const fv = this.flowerView(f);
-      const visible = sim.canSee(me, f);
-      const target = f.state === 'growing' && visible ? 1 : 0;
+      const target = sim.canSee(me, f) ? 1 : 0;
       fv.shown += (target - fv.shown) * Math.min(1, dt * 6);
       if (f.state === 'trampled' && dist(me.pos, f.pos) < 25) {
-        // Trampled flowers lie flat and brown where they were.
+        if (!fv.trampled) {
+          // Trampled flowers lie flat and brown where they were.
+          fv.trampled = true;
+          fv.root.rotation.z = Math.PI / 2.2;
+          fv.root.position.y += 0.05;
+          fv.root.traverse((o) => {
+            if (o instanceof THREE.Mesh) o.material = this.trampledMat;
+          });
+        }
         fv.root.scale.setScalar(1);
-        fv.root.rotation.z = Math.PI / 2.2;
-        fv.root.position.y = 0.05;
-        fv.root.traverse((o) => {
-          if (o instanceof THREE.Mesh) o.material = this.trampledMat;
-        });
       } else {
-        const s = Math.max(0.001, fv.shown) * (f.hidden ? 0.8 : 1);
-        fv.root.scale.setScalar(s);
-        fv.root.rotation.y = time * 0.6 + f.id;
+        fv.root.scale.setScalar(Math.max(0.001, fv.shown) * (f.hidden ? 0.8 : 1));
+        if (!fv.trampled) fv.root.rotation.y = time * 0.6 + f.id;
       }
       if (fv.sparkle) {
         const k = fv.shown * (0.8 + 0.3 * Math.sin(time * 6 + f.id));
@@ -395,54 +496,77 @@ export class WorldView {
 
     // Sixth sense beam on the sensed flower.
     const sensed = me.sense && me.sense.flowerId !== null ? sim.flower(me.sense.flowerId) : undefined;
-    if (sensed && sensed.state === 'growing' && me.sense) {
-      this.beam.visible = true;
-      this.beam.position.set(sensed.pos.x, 15, sensed.pos.z);
-      (this.beam.material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.15 * Math.sin(time * 5);
+    if (sensed && sensed.state === 'growing') {
+      this.senseBeam.visible = true;
+      this.senseBeam.position.set(sensed.pos.x, w.terrainAt(sensed.pos.x, sensed.pos.z) + 15, sensed.pos.z);
+      (this.senseBeam.material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.15 * Math.sin(time * 5);
     } else {
-      this.beam.visible = false;
+      this.senseBeam.visible = false;
     }
 
-    // Marker colors: green when free, the owner's color when claimed, grey while resting.
-    const ringMat = this.markerRing.material as THREE.MeshBasicMaterial;
-    const flagMat = this.markerFlag.material as THREE.MeshLambertMaterial;
+    // The hunt area: boundary ring and marker. Green when free, the owner's color when claimed.
+    this.updateBoundary(sim.arena);
     let color = 0x55cc55;
-    if (sim.game) color = sim.player(sim.game.owner)!.color;
+    const owner = sim.game ? sim.player(sim.game.owner) : undefined;
+    if (owner) color = owner.color;
     else if (sim.time < sim.arenaFreeAt) color = 0x999999;
-    ringMat.color.setHex(color);
-    flagMat.color.setHex(color);
-    ringMat.opacity = 0.5 + 0.3 * Math.sin(time * 3);
+    for (const m of [this.markerRing, this.markerFlag, this.beacon, this.boundary!]) {
+      (m.material as THREE.MeshBasicMaterial).color.setHex(color);
+    }
+    (this.markerRing.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
+    (this.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(time * 2);
+    // The beacon guides players from afar and fades when you are close.
+    const dm = dist(me.pos, sim.arena.center);
+    (this.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
     this.markerFlag.rotation.y = Math.sin(time * 2) * 0.25;
 
     // Third-person camera.
-    const target = new THREE.Vector3(me.pos.x, 1.4, me.pos.z);
+    const target = new THREE.Vector3(me.pos.x, w.groundAt(me.pos) + 1.4, me.pos.z);
     const offset = new THREE.Vector3(
       -Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch),
       Math.sin(this.cameraPitch),
       -Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch),
     ).multiplyScalar(this.cameraDistance);
-    // Pull the camera in when a tree crown is between it and the player.
+    // Pull the camera in when a tree crown or boulder is between it and the player.
+    const L = offset.length();
+    const dir = offset.clone().normalize();
     let t = 1;
-    const dir = offset.clone();
-    const L = dir.length();
-    dir.normalize();
-    for (const { c, r } of this.crowns) {
+    for (const { c, r } of this.occluders) {
+      if (Math.abs(c.x - target.x) > L + r || Math.abs(c.z - target.z) > L + r) continue;
       const oc = target.clone().sub(c);
       const b = oc.dot(dir);
       const cc = oc.lengthSq() - r * r;
+      if (cc < 0) continue; // the player is inside it
       const disc = b * b - cc;
       if (disc < 0) continue;
       const hit = -b - Math.sqrt(disc);
-      if (cc < 0) continue; // the player is inside a crown, nothing to do
       if (hit > 0 && hit < L * t) t = Math.max(0.25, (hit - 0.3) / L);
     }
     this.camera.position.copy(target).add(offset.multiplyScalar(t));
-    if (this.camera.position.y < 0.5) this.camera.position.y = 0.5;
+    // Never below the hills.
+    const camGround = w.terrainAt(this.camera.position.x, this.camera.position.z) + 0.6;
+    if (this.camera.position.y < camGround) this.camera.position.y = camGround;
     this.camera.lookAt(target);
+
+    // Shadows follow the player.
+    this.sun.position.set(target.x + 30, target.y + 50, target.z + 20);
+    this.sun.target.position.copy(target);
 
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
   }
+}
+
+export function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+function lambert(color: number, flat = false) {
+  return new THREE.MeshLambertMaterial({ color, flatShading: flat });
+}
+
+function compose(x: number, y: number, z: number, q: THREE.Quaternion, sx: number, sy: number, sz: number) {
+  return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz));
 }
 
 function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, matrices: THREE.Matrix4[], shadows: boolean) {

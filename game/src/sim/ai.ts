@@ -1,5 +1,6 @@
 import { Rng, Vec2, add, dist, heading, len, norm, scale, sub, v } from './math';
 import { CLAIM_RANGE, PICK_RANGE, PLAYER_RADIUS, Player, Sim, emptyInput } from './sim';
+import { NavGrid } from './nav';
 import { sightRange } from './skills';
 
 /**
@@ -10,7 +11,7 @@ import { sightRange } from './skills';
  * stamina, and they act only through the same PlayerInput a keyboard produces.
  */
 export interface Personality {
-  /** Wants to claim the orchard and play its own games. */
+  /** Wants to start hunts of its own. */
   competitive: boolean;
   /** 0..1: how likely it is to interfere with other players' games, and how rough it plays. */
   aggression: number;
@@ -20,6 +21,7 @@ type Mode = 'claim' | 'wait' | 'hunt' | 'interfere';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
+export const MAX_RAIDERS = 2;
 
 export class BotBrain {
   mode: Mode = 'wait';
@@ -39,19 +41,25 @@ export class BotBrain {
   private stuckTimer = 0;
   private lastPos: Vec2;
   private detour: { pos: Vec2; until: number } | null = null;
-  private readonly loiter: Vec2;
+  private loiter: Vec2 = v(0, 0);
+  private loiterArena = -1;
   private roughThisThink = false;
+  /** Current route from the path finder. */
+  path: Vec2[] | null = null;
+  private pathGoal: Vec2 = v(0, 0);
+  private pathTime = -99;
 
   constructor(
     readonly sim: Sim,
     readonly player: Player,
     readonly personality: Personality,
     private readonly rng: Rng,
+    private readonly nav: NavGrid,
+    /** How many other bots are raiding the current hunt. */
+    private readonly raiders: (self: BotBrain) => number,
   ) {
-    const m = sim.world.marker;
-    this.loiter = v(m.x + rng.range(-10, 10), m.z + rng.range(4, 9));
     this.lastPos = { ...player.pos };
-    // Give the human a head start before any bot grabs the orchard.
+    // Give the human a head start before any bot starts a hunt.
     this.restUntil = rng.range(12, 25);
   }
 
@@ -68,7 +76,7 @@ export class BotBrain {
       this.targetFlower = null;
       this.waypoint = null;
       this.interfering = this.rng.next() < this.personality.aggression;
-      this.interfereUntil = sim.time + this.rng.range(15, 40);
+      this.interfereUntil = sim.time + this.rng.range(8, 22);
       this.trampleChoice.clear();
     }
 
@@ -83,10 +91,15 @@ export class BotBrain {
     this.mode = this.chooseMode();
     switch (this.mode) {
       case 'claim':
-        this.moveTo(input, sim.world.marker, false);
-        if (dist(p.pos, sim.world.marker) < CLAIM_RANGE - 0.4) input.interact = true;
+        this.moveTo(input, sim.arena.center, dist(p.pos, sim.arena.center) > 30 && p.stamina > 2);
+        if (dist(p.pos, sim.arena.center) < CLAIM_RANGE - 0.4) input.interact = true;
         break;
       case 'wait':
+        if (this.loiterArena !== sim.arena.id) {
+          // Wait at the edge of wherever the next hunt is.
+          this.loiterArena = sim.arena.id;
+          this.loiter = sim.world.findLand(this.rng, sim.arena.center, sim.arena.radius + 3, sim.arena.radius + 9);
+        }
         if (dist(p.pos, this.loiter) > 1.5) this.moveTo(input, this.loiter, false);
         break;
       case 'hunt':
@@ -108,6 +121,8 @@ export class BotBrain {
       return 'wait';
     }
     if (sim.isOwner(p)) return 'hunt';
+    // At most a couple of raiders at a time, so a hunt stays playable.
+    if (this.mode !== 'interfere' && this.raiders(this) >= MAX_RAIDERS) return 'wait';
     return this.interfering && sim.time < this.interfereUntil ? 'interfere' : 'wait';
   }
 
@@ -143,19 +158,20 @@ export class BotBrain {
     }
   }
 
-  private cellsCache: [number, Vec2][] | null = null;
+  private cellsCache: { arena: number; cells: [number, Vec2][] } | null = null;
+  /** The arena split into cells to explore. */
   private cells(): [number, Vec2][] {
-    if (this.cellsCache) return this.cellsCache;
-    const w = this.sim.world;
+    const a = this.sim.arena;
+    if (this.cellsCache && this.cellsCache.arena === a.id) return this.cellsCache.cells;
     const out: [number, Vec2][] = [];
-    const n = Math.ceil((w.arenaRadius * 2) / CELL);
+    const n = Math.ceil((a.radius * 2) / CELL);
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < n; j++) {
-        const c = v(w.arenaCenter.x - w.arenaRadius + (i + 0.5) * CELL, w.arenaCenter.z - w.arenaRadius + (j + 0.5) * CELL);
-        if (dist(c, w.arenaCenter) <= w.arenaRadius - 2) out.push([i * 1000 + j, c]);
+        const c = v(a.center.x - a.radius + (i + 0.5) * CELL, a.center.z - a.radius + (j + 0.5) * CELL);
+        if (dist(c, a.center) <= a.radius - 2 && !this.nav.isBlocked(c)) out.push([i * 1000 + j, c]);
       }
     }
-    this.cellsCache = out;
+    this.cellsCache = { arena: a.id, cells: out };
     return out;
   }
 
@@ -293,17 +309,40 @@ export class BotBrain {
 
   // ---- movement ------------------------------------------------------------
 
+  /** Walk toward a goal: straight when the way is clear, otherwise along a planned path. */
   private moveTo(input: ReturnType<typeof emptyInput>, goal: Vec2, sprint: boolean) {
     const p = this.player;
-    if (this.detour && this.detour.until > this.sim.time) goal = this.detour.pos;
+    if (this.detour && this.detour.until > this.sim.time) {
+      this.steer(input, this.detour.pos, sprint);
+      return;
+    }
+    const near = dist(p.pos, goal) < 8;
+    if (near && this.nav.clearLine(p.pos, goal)) {
+      this.path = null;
+      this.steer(input, goal, sprint);
+      return;
+    }
+    const t = this.sim.time;
+    if (!this.path || dist(this.pathGoal, goal) > 2.5 || t - this.pathTime > 5) {
+      this.path = this.nav.findPath(p.pos, goal) ?? [goal];
+      this.pathGoal = { ...goal };
+      this.pathTime = t;
+    }
+    const path = this.path;
+    while (path.length > 1 && (dist(p.pos, path[0]) < 1.0 || this.nav.clearLine(p.pos, path[1]))) path.shift();
+    this.steer(input, path[0], sprint);
+  }
+
+  private steer(input: ReturnType<typeof emptyInput>, goal: Vec2, sprint: boolean) {
+    const p = this.player;
     const to = sub(goal, p.pos);
     if (len(to) < 0.2) return;
     const dir = norm(to);
     let steer = dir;
     // Steer around tree trunks (and the marker) a few meters ahead.
     const obstacles = [
-      ...this.sim.world.trees.map((t) => ({ pos: t.pos, r: t.trunkRadius })),
-      { pos: this.sim.world.marker, r: 0.6 },
+      ...this.sim.world.obstaclesNear(p.pos, 4).map((o) => ({ pos: o.pos, r: o.radius })),
+      { pos: this.sim.arena.center, r: 0.6 },
     ];
     for (const o of obstacles) {
       const rel = sub(o.pos, p.pos);
@@ -331,6 +370,7 @@ export class BotBrain {
       this.stuckTimer = 0;
       const a = this.rng.range(0, Math.PI * 2);
       this.detour = { pos: add(p.pos, v(Math.sin(a) * 3, Math.cos(a) * 3)), until: this.sim.time + 0.8 };
+      this.path = null; // replan after the detour
     }
   }
 }
@@ -340,16 +380,20 @@ export class AIDirector {
   readonly brains: BotBrain[] = [];
   private seenResults = 0;
   private readonly rng: Rng;
+  readonly nav: NavGrid;
 
   constructor(
     readonly sim: Sim,
     seed = 99,
   ) {
     this.rng = new Rng(seed);
+    this.nav = new NavGrid(sim.world);
   }
 
   add(player: Player, personality: Personality): BotBrain {
-    const brain = new BotBrain(this.sim, player, personality, new Rng(Math.floor(this.rng.next() * 1e9)));
+    const brain = new BotBrain(this.sim, player, personality, new Rng(Math.floor(this.rng.next() * 1e9)), this.nav, (self) =>
+      this.brains.filter((b) => b !== self && b.mode === 'interfere').length,
+    );
     this.brains.push(brain);
     return brain;
   }

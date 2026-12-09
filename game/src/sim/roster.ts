@@ -13,7 +13,7 @@ export interface BotProfile {
 
 /**
  * AI players. It is free for all: each plays for themselves, runs their own hunts
- * when the orchard is free, and may raid anyone else's hunt, yours included.
+ * when the hunt area is free, and may raid anyone else's hunt, yours included.
  */
 export const AI_PLAYERS: BotProfile[] = [
   {

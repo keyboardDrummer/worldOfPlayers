@@ -25,9 +25,10 @@ import {
   sprintSpeed,
   staminaMax,
 } from './skills';
-import { WorldLayout, insideArena } from './world';
+import { PLAYER_RADIUS } from './constants';
+import { Arena, World, insideArena } from './world';
 
-export const PLAYER_RADIUS = 0.45;
+export { PLAYER_RADIUS };
 export const PICK_RANGE = 1.6;
 export const PICK_TIME = 0.8;
 export const CLAIM_RANGE = 2.8;
@@ -107,7 +108,7 @@ export interface Flower {
 
 export interface ActiveGame {
   id: number;
-  /** The player who claimed the orchard. */
+  /** The player who started the hunt. */
   owner: number;
   timeLeft: number;
   flowerIds: number[];
@@ -131,7 +132,7 @@ export interface GameResult {
 }
 
 export type EventKind = 'info' | 'good' | 'bad';
-export type EventType = 'claim' | 'pick' | 'steal' | 'trample' | 'shove' | 'end';
+export type EventType = 'claim' | 'pick' | 'steal' | 'trample' | 'shove' | 'end' | 'arena';
 export interface SimEvent {
   t: number;
   type: EventType;
@@ -156,6 +157,8 @@ export class Sim {
   readonly players: Player[] = [];
   readonly flowers: Flower[] = [];
   game: ActiveGame | null = null;
+  /** Where the next (or current) flower hunt is. It moves after every hunt. */
+  arena: Arena;
   arenaFreeAt = 0;
   readonly results: GameResult[] = [];
   readonly events: SimEvent[] = [];
@@ -164,10 +167,11 @@ export class Sim {
   private readonly rng: Rng;
 
   constructor(
-    readonly world: WorldLayout,
+    readonly world: World,
     seed = 1,
   ) {
     this.rng = new Rng(seed);
+    this.arena = world.firstArena;
   }
 
   addPlayer(p: NewPlayer): Player {
@@ -215,7 +219,7 @@ export class Sim {
   }
 
   canClaim(p: Player): boolean {
-    return !this.game && this.time >= this.arenaFreeAt && dist(p.pos, this.world.marker) <= CLAIM_RANGE;
+    return !this.game && this.time >= this.arenaFreeAt && dist(p.pos, this.arena.center) <= CLAIM_RANGE;
   }
 
   /** What a player can perceive: the same rule for humans (rendering) and AI (decisions). */
@@ -282,13 +286,27 @@ export class Sim {
     }
     // Picking means crouching: slow walk only.
     const picking = p.pickTarget !== null;
-    const speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
+    let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
+    if (moving) {
+      // Uphill is slower, downhill a little faster.
+      const rise = this.world.groundAt(add(p.pos, norm(move))) - this.world.groundAt(p.pos);
+      speed *= rise > 0 ? 1 / (1 + rise * 0.9) : Math.min(1.15, 1 - rise * 0.1);
+    }
     const desired = scale(move, speed);
     const k = Math.min(1, dt * 12);
     p.vel = add(p.vel, scale(sub(desired, p.vel), k));
     p.knock = scale(p.knock, Math.exp(-dt * 5));
-    p.pos = add(p.pos, scale(add(p.vel, p.knock), dt));
+    this.moveBy(p, scale(add(p.vel, p.knock), dt));
     if (input.face === undefined && len(p.vel) > 0.4) p.facing = heading(p.vel);
+  }
+
+  /** Moves a player, sliding along stream banks instead of walking into the water. */
+  private moveBy(p: Player, d: Vec2) {
+    const w = this.world;
+    const full = add(p.pos, d);
+    if (!w.blocked(full)) p.pos = full;
+    else if (!w.blocked(v(p.pos.x + d.x, p.pos.z))) p.pos = v(p.pos.x + d.x, p.pos.z);
+    else if (!w.blocked(v(p.pos.x, p.pos.z + d.z))) p.pos = v(p.pos.x, p.pos.z + d.z);
   }
 
   private useSense(p: Player) {
@@ -394,18 +412,15 @@ export class Sim {
   }
 
   private resolveCollisions() {
-    const half = this.world.halfSize - 1;
+    const marker = { pos: this.arena.center, radius: 0.6 };
     for (const p of this.players) {
-      for (const t of this.world.trees) {
-        const min = t.trunkRadius + PLAYER_RADIUS;
-        const d = dist(p.pos, t.pos);
-        if (d < min && d > 1e-6) p.pos = add(t.pos, scale(sub(p.pos, t.pos), min / d));
+      for (const o of [...this.world.obstaclesNear(p.pos, PLAYER_RADIUS), marker]) {
+        const min = o.radius + PLAYER_RADIUS;
+        const d = dist(p.pos, o.pos);
+        if (d >= min || d < 1e-6) continue;
+        const out = add(o.pos, scale(sub(p.pos, o.pos), min / d));
+        if (!this.world.blocked(out)) p.pos = out;
       }
-      const mmin = 0.6 + PLAYER_RADIUS;
-      const md = dist(p.pos, this.world.marker);
-      if (md < mmin && md > 1e-6) p.pos = add(this.world.marker, scale(sub(p.pos, this.world.marker), mmin / md));
-      p.pos.x = Math.max(-half, Math.min(half, p.pos.x));
-      p.pos.z = Math.max(-half, Math.min(half, p.pos.z));
     }
     for (let i = 0; i < this.players.length; i++) {
       for (let j = i + 1; j < this.players.length; j++) {
@@ -416,8 +431,10 @@ export class Sim {
         if (d >= min) continue;
         const n = d > 1e-6 ? scale(sub(b.pos, a.pos), 1 / d) : v(1, 0);
         const push = (min - d) / 2;
-        a.pos = sub(a.pos, scale(n, push));
-        b.pos = add(b.pos, scale(n, push));
+        const na = sub(a.pos, scale(n, push));
+        const nb = add(b.pos, scale(n, push));
+        if (!this.world.blocked(na)) a.pos = na;
+        if (!this.world.blocked(nb)) b.pos = nb;
       }
     }
   }
@@ -438,21 +455,20 @@ export class Sim {
       awayTime: 0,
     };
     starter.stats.games++;
-    this.log('claim', `${starter.name} claimed the orchard and started a flower hunt`, 'info', [starter.id]);
+    this.log('claim', `${starter.name} started a flower hunt`, 'info', [starter.id]);
   }
 
   private spawnFlowers(gameId: number): number[] {
-    const w = this.world;
+    const a = this.arena;
     const ids: number[] = [];
     const hiddenCount = Math.round(FLOWERS_PER_GAME * HIDDEN_FLOWER_SHARE);
-    const bushes = [...w.bushes];
+    const bushes = this.world.bushesNear(a.center, a.radius - 1);
     for (let i = 0; i < FLOWERS_PER_GAME; i++) {
       let pos: Vec2;
       let hidden = false;
       if (i < hiddenCount && bushes.length > 0) {
         const b = bushes.splice(this.rng.int(0, bushes.length), 1)[0];
-        const a = this.rng.range(0, Math.PI * 2);
-        pos = add(b.pos, scale(fromHeading(a), this.rng.range(0, b.radius * 0.4)));
+        pos = add(b.pos, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(0, b.radius * 0.4)));
         hidden = true;
       } else {
         pos = this.openSpot();
@@ -474,16 +490,17 @@ export class Sim {
 
   private openSpot(): Vec2 {
     const w = this.world;
+    const arena = this.arena;
     for (let attempt = 0; attempt < 200; attempt++) {
       const a = this.rng.range(0, Math.PI * 2);
-      const r = Math.sqrt(this.rng.next()) * (w.arenaRadius - 1.5);
-      const p = add(w.arenaCenter, scale(fromHeading(a), r));
-      if (w.trees.some((t) => dist(t.pos, p) < t.trunkRadius + 0.8)) continue;
-      if (w.bushes.some((b) => dist(b.pos, p) < b.radius + 0.6)) continue;
+      const r = 2.5 + Math.sqrt(this.rng.next()) * (arena.radius - 4);
+      const p = add(arena.center, scale(fromHeading(a), r));
+      if (w.blocked(p) || w.obstaclesNear(p, 0.8).length > 0) continue;
+      if (w.bushesNear(p, 2).some((b) => dist(b.pos, p) < b.radius + 0.6)) continue;
       if (this.flowers.some((f) => f.state === 'growing' && dist(f.pos, p) < 2.5)) continue;
       return p;
     }
-    return { ...w.arenaCenter };
+    return add(arena.center, v(1.5, 0));
   }
 
   private updateGame(dt: number) {
@@ -491,7 +508,7 @@ export class Sim {
     if (!g) return;
     g.timeLeft -= dt;
     const owner = this.player(g.owner)!;
-    const inside = dist(owner.pos, this.world.arenaCenter) <= this.world.arenaRadius + 4;
+    const inside = dist(owner.pos, this.arena.center) <= this.arena.radius + 4;
     g.awayTime = inside ? 0 : g.awayTime + dt;
     const remaining = g.flowerIds.filter((id) => this.flower(id)!.state === 'growing').length;
     if (g.awayTime >= ABANDON_SECONDS) this.endGame('abandoned');
@@ -527,17 +544,34 @@ export class Sim {
       if (this.flowers[i].gameId === g.id) this.flowers.splice(i, 1);
     }
     const why =
-      reason === 'abandoned' ? 'timed out (left the orchard)' : reason === 'cleared' ? 'all flowers gone' : "time's up";
+      reason === 'abandoned' ? 'timed out (left the area)' : reason === 'cleared' ? 'all flowers gone' : "time's up";
     this.log(
       'end',
       `${owner.name}'s hunt ended, ${why}: ${g.score} picked, ${g.stolen} stolen, ${g.trampled} trampled. +${prestige} Prestige`,
       'info',
       [owner.id],
     );
+    this.moveArena();
+  }
+
+  /** The next hunt happens somewhere else in the landscape. */
+  moveArena() {
+    const from = this.arena;
+    const next =
+      this.world.findArenaSite(this.rng, from.center, 55, 120, from.id + 1) ??
+      this.world.findArenaSite(this.rng, from.center, 30, 220, from.id + 1);
+    if (!next) return;
+    this.arena = next;
+    const d = Math.round(dist(from.center, next.center));
+    const dirs = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+    // On screen, north is -z (the top of the map).
+    const ang = Math.atan2(next.center.x - from.center.x, -(next.center.z - from.center.z));
+    const dir = dirs[(Math.round(ang / (Math.PI / 4)) + 8) % 8];
+    this.log('arena', `The next flower hunt is ${d} m ${dir} of here. Follow the light beam`, 'info', []);
   }
 
   /** Whether a position counts as in the arena. */
   inArena(p: Vec2) {
-    return insideArena(this.world, p);
+    return insideArena(this.arena, p);
   }
 }
