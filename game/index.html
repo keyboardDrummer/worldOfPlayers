@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World of Players: Flower hunt</title>
-    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You roam a low-poly landscape of hills, streams, bridges and boulders, start a hunt at its marker stone, then search for flowers hidden in the grass and bushes against a 90-second timer while cute AI players race you for them, to generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
+    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You roam a low-poly landscape of hills, streams, bridges and boulders, start one of several flower hunts at its marker stone and search for flowers hidden in the grass and bushes against a 90-second timer while cute AI players race you for them. Devil totems hand out a sword or bow and a quest to hunt players, angel totems a shield to block and disarm them, and the fallen walk as ghosts to revival totems. Generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
   </head>
   <body>
     <div id="app"></div>
@@ -13,10 +13,10 @@
       <div class="card">
         <h1 id="menu-title">Flower hunt</h1>
         <p class="lead">
-          The first sport game of World of Players. Follow the light beam to the hunt area, press E at the marker stone in
-          its middle, then find and pick as many hidden flowers as you can in 90 seconds. After every hunt the next one
-          appears somewhere else in the landscape. Every flower you pick pays the same Prestige, whoever started the hunt. It is
-          free for all: anyone can walk in and pick, and careless sprinters trample flowers. Nobody gets hurt: sports never involve killing.
+          Follow a green light beam to one of the flower hunt spots, press E at the marker stone in its middle, then pick
+          as many hidden flowers as you can in 90 seconds. After every hunt that spot moves somewhere else. Beware of
+          the red <b>devil totems</b>: they give a sword or a bow and a quest to hunt players. The golden <b>angel totems</b>
+          give a shield to stop them. Anyone who is hit becomes a ghost until they reach a cyan <b>revival totem</b>.
         </p>
         <label>Name <input id="name" value="Remy" maxlength="16" /></label>
         <h3>Skills <small><span id="points-left"></span> of 12 points left</small></h3>
@@ -31,8 +31,8 @@
         <button id="start">Play</button>
         <p id="menu-error"></p>
         <p class="small">
-          <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> claim / pick ·
-          <kbd>Q</kbd> Sixth sense · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
+          <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> start / pick / totem ·
+          <kbd>F</kbd> or click: attack or shield · <kbd>Q</kbd> Sixth sense · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
         </p>
       </div>
     </div>
@@ -58,15 +58,18 @@
       <div id="help">
         <h3>How to play</h3>
         <ul>
-          <li>Follow the green <b>light beam</b> to the hunt area and press <kbd>E</kbd> at the marker stone in its middle. It is free for all: there are no teams.</li>
-          <li>Only one hunt runs at a time, and anyone can join it. Starting a hunt gives no special role.</li>
-          <li>After a hunt ends, the next one appears somewhere else. Streams can only be crossed at bridges, and hills slow you down.</li>
+          <li>There are several flower hunt spots. Follow a green <b>light beam</b> and press <kbd>E</kbd> at the marker stone in the middle. It is free for all: there are no teams.</li>
+          <li>Anyone can join a running hunt (pink beam). Starting a hunt gives no special role.</li>
+          <li>After a hunt ends, that spot moves somewhere else. Streams can only be crossed at bridges, and hills slow you down.</li>
           <li><b>Sight</b>: you only see flowers within range. Flowers hidden in bushes show as a sparkle only when you are close.</li>
           <li><b>Sixth sense</b> (<kbd>Q</kbd>): a beam of light marks the nearest flower for a few seconds.</li>
           <li><b>Running</b> (<kbd>Shift</kbd>): sprint, but sprinting over a flower in the open tramples it, yours included.</li>
           <li>Hold <kbd>E</kbd> near a flower to pick it.</li>
           <li>Everyone earns 10 Prestige per flower they pick.</li>
           <li>A hunt lasts 90 seconds, ends when all flowers are gone, and stops if nobody has been in the hunt area for 15 seconds.</li>
+          <li><b>Devil totem</b> (red): press <kbd>E</kbd> for a sword or a bow and 60 seconds to hunt players, 20 Prestige per kill. <kbd>F</kbd> or click attacks where you look. A sword is raised before it strikes.</li>
+          <li><b>Angel totem</b> (gold): press <kbd>E</kbd> for a shield and 60 seconds to disarm the armed, 20 Prestige each. <kbd>F</kbd> or click raises it for a moment: block a swing as it comes down (too early and you are hit), stop arrows, or raise it right into someone armed.</li>
+          <li>Anyone hit by a sword or an arrow becomes a <b>ghost</b>. Walk to a <b>revival totem</b> (cyan) and press <kbd>E</kbd> to come back. Each one moves after it is used.</li>
           <li><kbd>M</kbd> turns the music on or off.</li>
         </ul>
         <p class="small">Press <kbd>H</kbd> to close.</p>

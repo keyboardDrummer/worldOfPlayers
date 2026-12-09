@@ -8,7 +8,20 @@
  * - urgent: the last 15 seconds of your own hunt, with hi-hats on top
  */
 export type Mood = 'calm' | 'hunt' | 'urgent';
-export type Sfx = 'claim' | 'pick' | 'trample' | 'end' | 'sense';
+export type Sfx =
+  | 'claim'
+  | 'pick'
+  | 'trample'
+  | 'end'
+  | 'sense'
+  | 'quest'
+  | 'questFar'
+  | 'swing'
+  | 'shoot'
+  | 'block'
+  | 'kill'
+  | 'disarm'
+  | 'revive';
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -297,6 +310,39 @@ export class Music {
         break;
       case 'end':
         [84, 79, 76, 72].forEach((n, i) => tone(n, i * 0.12, 0.5));
+        break;
+      case 'quest':
+        // A low, solemn chord: you took a quest.
+        [48, 55, 60, 63].forEach((n, i) => tone(n, i * 0.04, 0.9, 'sawtooth', 0.07));
+        tone(72, 0.2, 0.6, 'sine', 0.12);
+        break;
+      case 'questFar':
+        tone(60, 0, 0.6, 'sine', 0.08);
+        break;
+      case 'swing':
+        // Whoosh.
+        this.noiseHit(t + 0.35, 0.25, 0.18, 'bandpass', 2400, this.sfxBus);
+        break;
+      case 'shoot':
+        this.noiseHit(t, 0.18, 0.08, 'highpass', 3000, this.sfxBus);
+        tone(67, 0, 0.12, 'triangle', 0.12);
+        break;
+      case 'block':
+        // A wooden knock and a ring.
+        this.noiseHit(t, 0.4, 0.1, 'lowpass', 900, this.sfxBus);
+        tone(88, 0, 0.4, 'square', 0.05);
+        tone(95, 0.01, 0.3, 'sine', 0.08);
+        break;
+      case 'kill':
+        this.noiseHit(t, 0.3, 0.2, 'lowpass', 500, this.sfxBus);
+        [67, 63, 58].forEach((n, i) => tone(n, 0.1 + i * 0.14, 0.5, 'sine', 0.15));
+        break;
+      case 'disarm':
+        tone(79, 0, 0.12, 'square', 0.06);
+        [76, 83, 88].forEach((n, i) => tone(n, 0.08 + i * 0.07, 0.4));
+        break;
+      case 'revive':
+        [60, 64, 67, 72, 76, 79].forEach((n, i) => tone(n, i * 0.06, 0.8, 'sine', 0.12));
         break;
     }
   }

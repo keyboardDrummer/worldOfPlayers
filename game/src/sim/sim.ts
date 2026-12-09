@@ -1,5 +1,6 @@
 import {
   Rng,
+  angleDiff,
   Vec2,
   add,
   clampLen,
@@ -42,16 +43,62 @@ export const PRESTIGE_PER_FLOWER = 10;
 /** A hunt stops when nobody has been in its area for this long. */
 export const ABANDON_SECONDS = 15;
 export const ARENA_REST_SECONDS = 3;
+/** How many flower hunt spots exist at once. Each moves after its hunt ends. */
+export const HUNT_SPOTS = 3;
+
+// ---- totems, quests and combat ------------------------------------------------
+export const TOTEM_RANGE = 2.5;
+export const QUEST_SECONDS = 60;
+export const PRESTIGE_PER_KILL = 20;
+export const PRESTIGE_PER_DISARM = 20;
+/** A devil or angel totem returns somewhere else this long after its quest was taken. */
+export const QUEST_TOTEM_RESPAWN = 30;
+/** A revival totem disappears when used and appears somewhere else after this long. */
+export const REVIVE_TOTEM_RESPAWN = 6;
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 1, angel: 1, revive: 3 };
+/** After reviving, a player cannot be hit for a moment. */
+export const REVIVE_SAFE_SECONDS = 3;
+
+/** A sword swing is telegraphed: the blade is raised this long before it strikes. */
+export const SWORD_WINDUP = 0.4;
+export const SWORD_RANGE = 2.3;
+/** Half-angle of the swing, in radians. */
+export const SWORD_ARC = 1.1;
+export const SWORD_COOLDOWN = 1.0;
+export const BOW_DRAW = 0.55;
+export const BOW_COOLDOWN = 1.8;
+export const ARROW_SPEED = 26;
+export const ARROW_RANGE = 40;
+export const ARROW_HIT_RADIUS = 0.55;
+/**
+ * A raised shield blocks for this long; pressing again only works after the cooldown.
+ * It is shorter than a sword's windup, so raising it before the swing starts is too early.
+ */
+export const BLOCK_TIME = 0.3;
+export const BLOCK_COOLDOWN = 0.9;
+/** Half-angle in front of the shield that it covers. */
+export const BLOCK_ARC = 1.3;
+/** Raising the shield into an armed player this close disarms them. */
+export const BASH_RANGE = 0.6;
+
+export type TotemKind = 'devil' | 'angel' | 'revive';
+export type Item = 'sword' | 'bow' | 'shield';
+export type QuestKind = 'devil' | 'angel';
+
 export const TRAMPLE_RADIUS = 0.6;
 
 export interface PlayerInput {
   /** Desired move direction in world space, length 0..1. */
   move: Vec2;
   sprint: boolean;
-  /** Held: claim the arena at the marker, or pick a flower. */
+  /** Held: start a hunt at a marker, take a totem's quest, revive, or pick a flower. */
   interact: boolean;
   /** Pressed this tick: use Sixth sense. */
   sense: boolean;
+  /** Pressed this tick: attack with the weapon, or raise the shield. */
+  use: boolean;
+  /** Direction to attack or block in (radians); defaults to the facing. */
+  aim?: number;
   /** Optional facing override (radians). */
   face?: number;
 }
@@ -61,7 +108,21 @@ export const emptyInput = (): PlayerInput => ({
   sprint: false,
   interact: false,
   sense: false,
+  use: false,
 });
+
+export interface Quest {
+  kind: QuestKind;
+  until: number;
+  /** Kills (devil) or disarms (angel) so far. */
+  count: number;
+}
+
+export interface Action {
+  kind: 'swing' | 'draw' | 'block';
+  start: number;
+  end: number;
+}
 
 export interface Player {
   id: number;
@@ -81,7 +142,16 @@ export interface Player {
   pickTarget: number | null;
   pickProgress: number;
   prestige: number;
-  stats: { picked: number; trampled: number; games: number };
+  /** A ghost was hit by a weapon. It walks to a revival totem to come back. */
+  ghost: boolean;
+  item: Item | null;
+  quest: Quest | null;
+  action: Action | null;
+  /** The weapon or shield can be used again from this time. */
+  readyAt: number;
+  /** Cannot be hit until this time (just revived). */
+  safeUntil: number;
+  stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number };
   input: PlayerInput;
 }
 
@@ -99,6 +169,7 @@ export interface Flower {
 
 export interface ActiveGame {
   id: number;
+  arenaId: number;
   /** Who started the hunt. Only for the record: it gives no special role. */
   startedBy: number;
   timeLeft: number;
@@ -111,10 +182,36 @@ export interface ActiveGame {
   emptyTime: number;
 }
 
+/** A place where flower hunts are played. There are several on the map at once. */
+export interface HuntSpot {
+  arena: Arena;
+  game: ActiveGame | null;
+  /** A new hunt can start here from this time. */
+  freeAt: number;
+}
+
+export interface Totem {
+  id: number;
+  kind: TotemKind;
+  pos: Vec2;
+  /** The totem is there and usable from this time. Before that it is gone. */
+  readyAt: number;
+}
+
+export interface Arrow {
+  id: number;
+  owner: number;
+  pos: Vec2;
+  dir: Vec2;
+  traveled: number;
+}
+
 export type EndReason = 'time' | 'cleared' | 'abandoned';
 
 export interface GameResult {
   gameId: number;
+  arenaId: number;
+  center: Vec2;
   startedBy: number;
   picks: Record<number, number>;
   picked: number;
@@ -124,7 +221,22 @@ export interface GameResult {
 }
 
 export type EventKind = 'info' | 'good' | 'bad';
-export type EventType = 'claim' | 'pick' | 'trample' | 'end' | 'arena' | 'join' | 'leave';
+export type EventType =
+  | 'claim'
+  | 'pick'
+  | 'trample'
+  | 'end'
+  | 'arena'
+  | 'join'
+  | 'leave'
+  | 'quest'
+  | 'questEnd'
+  | 'swing'
+  | 'shoot'
+  | 'block'
+  | 'kill'
+  | 'disarm'
+  | 'revive';
 export interface SimEvent {
   /** Increases by one per event; never reused, even after old events are dropped. */
   seq: number;
@@ -134,9 +246,18 @@ export interface SimEvent {
   kind: EventKind;
   /** Players involved; the acting player first. */
   involves: number[];
+  /** Where it happened, for sounds. */
+  at?: Vec2;
 }
 
 const FLOWER_COLORS = [0xff5fa2, 0xffd23f, 0xb084ff, 0xff7b39, 0x6ad1ff, 0xffffff];
+const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+
+/** "north-east" and so on, with north toward -z (the top of the map). */
+export function compassDir(from: Vec2, to: Vec2) {
+  const ang = Math.atan2(to.x - from.x, -(to.z - from.z));
+  return DIRS[(Math.round(ang / (Math.PI / 4)) + 8) % 8];
+}
 
 export interface NewPlayer {
   name: string;
@@ -150,24 +271,62 @@ export class Sim {
   time = 0;
   readonly players: Player[] = [];
   readonly flowers: Flower[] = [];
-  game: ActiveGame | null = null;
-  /** Where the next (or current) flower hunt is. It moves after every hunt. */
-  arena: Arena;
-  arenaFreeAt = 0;
+  /** The flower hunt spots. Each moves somewhere else after its hunt. */
+  readonly hunts: HuntSpot[] = [];
+  readonly totems: Totem[] = [];
+  readonly arrows: Arrow[] = [];
   readonly results: GameResult[] = [];
   readonly events: SimEvent[] = [];
   private eventSeq = 0;
   private nextPlayerId = 1;
   private nextFlowerId = 1;
   private nextGameId = 1;
+  private nextArenaId = 1;
+  private nextTotemId = 1;
+  private nextArrowId = 1;
   private readonly rng: Rng;
 
   constructor(
     readonly world: World,
     seed = 1,
+    opts: { huntSpots?: number; totems?: Partial<Record<TotemKind, number>> } = {},
   ) {
     this.rng = new Rng(seed);
-    this.arena = world.firstArena;
+    const first = world.firstArena;
+    this.nextArenaId = first.id + 1;
+    this.hunts.push({ arena: first, game: null, freeAt: 0 });
+    const spots = opts.huntSpots ?? HUNT_SPOTS;
+    for (let i = 1; i < spots; i++) {
+      const a = this.findHuntSite(first.center, 45, 120);
+      if (a) this.hunts.push({ arena: a, game: null, freeAt: 0 });
+    }
+    const counts = { ...TOTEM_COUNTS, ...opts.totems };
+    for (const kind of ['revive', 'devil', 'angel'] as TotemKind[]) {
+      for (let i = 0; i < counts[kind]; i++) {
+        // The first quest totems are not too far from the start.
+        const near = kind === 'revive' ? undefined : world.spawnPoint;
+        this.totems.push({ id: this.nextTotemId++, kind, pos: this.findTotemSpot(near), readyAt: 0 });
+      }
+    }
+  }
+
+  /** The hunt spot nearest to a position. */
+  nearestHunt(pos: Vec2, filter: (h: HuntSpot) => boolean = () => true): HuntSpot | undefined {
+    let best: HuntSpot | undefined;
+    let bestD = Infinity;
+    for (const h of this.hunts) {
+      if (!filter(h)) continue;
+      const d = dist(pos, h.arena.center);
+      if (d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  huntById(gameId: number): HuntSpot | undefined {
+    return this.hunts.find((h) => h.game?.id === gameId);
   }
 
   addPlayer(p: NewPlayer): Player {
@@ -188,7 +347,13 @@ export class Sim {
       pickTarget: null,
       pickProgress: 0,
       prestige: 0,
-      stats: { picked: 0, trampled: 0, games: 0 },
+      ghost: false,
+      item: null,
+      quest: null,
+      action: null,
+      readyAt: 0,
+      safeUntil: 0,
+      stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0 },
       input: emptyInput(),
     };
     this.players.push(player);
@@ -215,36 +380,65 @@ export class Sim {
     return this.flowers.filter((f) => f.state === 'growing');
   }
 
-  /** Whether a player is taking part in the running hunt (is in its area). */
+  /** The running hunt a player is taking part in (is in the area of), if any. */
+  huntOf(p: Player): HuntSpot | undefined {
+    if (p.ghost) return undefined;
+    return this.hunts.find((h) => h.game && dist(p.pos, h.arena.center) <= h.arena.radius + 4);
+  }
+
   isHunting(p: Player): boolean {
-    return !!this.game && dist(p.pos, this.arena.center) <= this.arena.radius + 4;
+    return !!this.huntOf(p);
+  }
+
+  /** The free hunt spot whose marker the player stands at, if any. */
+  claimable(p: Player): HuntSpot | undefined {
+    if (p.ghost) return undefined;
+    return this.hunts.find((h) => !h.game && this.time >= h.freeAt && dist(p.pos, h.arena.center) <= CLAIM_RANGE);
   }
 
   canClaim(p: Player): boolean {
-    return !this.game && this.time >= this.arenaFreeAt && dist(p.pos, this.arena.center) <= CLAIM_RANGE;
+    return !!this.claimable(p);
+  }
+
+  /** The totem a player can use right now, if any. */
+  usableTotem(p: Player): Totem | undefined {
+    return this.totems.find((t) => {
+      if (t.readyAt > this.time || dist(p.pos, t.pos) > TOTEM_RANGE) return false;
+      return p.ghost ? t.kind === 'revive' : t.kind !== 'revive' && !p.quest;
+    });
   }
 
   /** What a player can perceive: the same rule for humans (rendering) and AI (decisions). */
   canSee(p: Player, f: Flower): boolean {
-    if (f.state !== 'growing') return false;
+    if (f.state !== 'growing' || p.ghost) return false;
     if (p.sense && p.sense.flowerId === f.id && p.sense.until > this.time) return true;
     const range = f.hidden ? hiddenSightRange(p.skills) : sightRange(p.skills);
     return dist(p.pos, f.pos) <= range;
   }
 
-  log(type: EventType, text: string, kind: EventKind, involves: number[]) {
-    this.events.push({ seq: ++this.eventSeq, t: this.time, type, text, kind, involves });
+  isBlocking(p: Player): boolean {
+    return p.action?.kind === 'block' && p.action.end > this.time;
+  }
+
+  canBeHit(p: Player): boolean {
+    return !p.ghost && this.time >= p.safeUntil;
+  }
+
+  log(type: EventType, text: string, kind: EventKind, involves: number[], at?: Vec2) {
+    this.events.push({ seq: ++this.eventSeq, t: this.time, type, text, kind, involves, ...(at ? { at: { ...at } } : {}) });
     if (this.events.length > 200) this.events.splice(0, this.events.length - 200);
   }
 
   step(dt: number) {
     this.time += dt;
-    for (const p of this.players) this.stepPlayer(p, dt);
+    for (const p of [...this.players]) this.stepPlayer(p, dt);
+    this.stepArrows(dt);
     this.resolveCollisions();
     this.trample();
-    this.updateGame(dt);
+    for (const h of this.hunts) this.updateGame(h, dt);
     for (const p of this.players) {
       p.input.sense = false;
+      p.input.use = false;
     }
   }
 
@@ -256,35 +450,45 @@ export class Sim {
 
     const input = p.input;
 
-    if (input.face !== undefined) p.facing = input.face;
-    if (input.sense) this.useSense(p);
+    if (p.quest && this.time >= p.quest.until) this.endQuest(p);
+    this.stepAction(p, input);
 
-    // Interact: claim first, otherwise pick.
-    if (input.interact && this.canClaim(p) && p.pickTarget === null) {
-      this.startGame(p);
-    } else if (input.interact) {
+    if (input.face !== undefined && !p.action) p.facing = input.face;
+    if (input.sense && !p.ghost) this.useSense(p);
+    if (input.use) this.use(p, input);
+
+    // Interact: revive or take a quest at a totem, start a hunt, otherwise pick.
+    const totem = input.interact ? this.usableTotem(p) : undefined;
+    const spot = input.interact && p.pickTarget === null ? this.claimable(p) : undefined;
+    if (totem) {
+      this.useTotem(p, totem);
+    } else if (spot) {
+      this.startGame(spot, p);
+    } else if (input.interact && !p.ghost) {
       this.pick(p, dt);
     } else {
       p.pickTarget = null;
       p.pickProgress = 0;
     }
 
-    // Movement with stamina-limited sprint.
+    // Movement with stamina-limited sprint. Ghosts drift at walking pace.
     const move = clampLen(input.move, 1);
     const moving = len(move) > 0.05;
     const max = staminaMax(p.skills);
     if (p.exhausted && p.stamina >= Math.min(1, max)) p.exhausted = false;
-    p.sprinting = input.sprint && moving && !p.exhausted && p.stamina > 0;
+    p.sprinting = input.sprint && moving && !p.exhausted && p.stamina > 0 && !p.ghost;
     if (p.sprinting) {
       p.stamina = Math.max(0, p.stamina - dt);
       if (p.stamina === 0) p.exhausted = true;
     } else {
       p.stamina = Math.min(max, p.stamina + STAMINA_REGEN * dt);
     }
-    // Picking means crouching: slow walk only.
+    // Picking means crouching: slow walk only. Swinging, drawing and blocking slow you too.
     const picking = p.pickTarget !== null;
     let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
-    if (moving) {
+    if (p.action) speed *= p.action.kind === 'block' ? 0.4 : 0.5;
+    if (p.ghost) speed = WALK_SPEED * 1.15;
+    if (moving && !p.ghost) {
       // Uphill is slower, downhill a little faster.
       const rise = this.world.groundAt(add(p.pos, norm(move))) - this.world.groundAt(p.pos);
       speed *= rise > 0 ? 1 / (1 + rise * 0.9) : Math.min(1.15, 1 - rise * 0.1);
@@ -293,7 +497,7 @@ export class Sim {
     const k = Math.min(1, dt * 12);
     p.vel = add(p.vel, scale(sub(desired, p.vel), k));
     this.moveBy(p, scale(p.vel, dt));
-    if (input.face === undefined && len(p.vel) > 0.4) p.facing = heading(p.vel);
+    if (input.face === undefined && !p.action && len(p.vel) > 0.4) p.facing = heading(p.vel);
   }
 
   /** Moves a player, sliding along stream banks instead of walking into the water. */
@@ -348,7 +552,7 @@ export class Sim {
     p.pickTarget = null;
     p.pickProgress = 0;
     f.by = p.id;
-    const g = this.game;
+    const g = this.huntById(f.gameId)?.game;
     f.state = 'picked';
     p.stats.picked++;
     p.prestige += PRESTIGE_PER_FLOWER;
@@ -356,28 +560,30 @@ export class Sim {
       g.picked++;
       g.picks[p.id] = (g.picks[p.id] ?? 0) + 1;
     }
-    this.log('pick', `${p.name} picked a flower (+${PRESTIGE_PER_FLOWER})`, 'good', [p.id]);
+    this.log('pick', `${p.name} picked a flower (+${PRESTIGE_PER_FLOWER})`, 'good', [p.id], f.pos);
   }
 
   private trample() {
     for (const p of this.players) {
-      if (!p.sprinting || len(p.vel) < WALK_SPEED + 0.3) continue;
+      if (p.ghost || !p.sprinting || len(p.vel) < WALK_SPEED + 0.3) continue;
       for (const f of this.flowers) {
         if (f.state !== 'growing' || f.hidden) continue;
         if (dist(p.pos, f.pos) > TRAMPLE_RADIUS) continue;
         f.state = 'trampled';
         f.by = p.id;
         p.stats.trampled++;
-        if (this.game) this.game.trampled++;
-        this.log('trample', `${p.name} trampled a flower`, 'bad', [p.id]);
+        const g = this.huntById(f.gameId)?.game;
+        if (g) g.trampled++;
+        this.log('trample', `${p.name} trampled a flower`, 'bad', [p.id], f.pos);
       }
     }
   }
 
   private resolveCollisions() {
-    const marker = { pos: this.arena.center, radius: 0.6 };
+    const markers = this.hunts.map((h) => ({ pos: h.arena.center, radius: 0.6 }));
+    const totems = this.totems.filter((t) => t.readyAt <= this.time).map((t) => ({ pos: t.pos, radius: 0.55 }));
     for (const p of this.players) {
-      for (const o of [...this.world.obstaclesNear(p.pos, PLAYER_RADIUS), marker]) {
+      for (const o of [...this.world.obstaclesNear(p.pos, PLAYER_RADIUS), ...markers, ...totems]) {
         const min = o.radius + PLAYER_RADIUS;
         const d = dist(p.pos, o.pos);
         if (d >= min || d < 1e-6) continue;
@@ -385,10 +591,12 @@ export class Sim {
         if (!this.world.blocked(out)) p.pos = out;
       }
     }
-    for (let i = 0; i < this.players.length; i++) {
-      for (let j = i + 1; j < this.players.length; j++) {
-        const a = this.players[i];
-        const b = this.players[j];
+    // Ghosts pass through the living.
+    const solid = this.players.filter((p) => !p.ghost);
+    for (let i = 0; i < solid.length; i++) {
+      for (let j = i + 1; j < solid.length; j++) {
+        const a = solid[i];
+        const b = solid[j];
         const d = dist(a.pos, b.pos);
         const min = PLAYER_RADIUS * 2;
         if (d >= min) continue;
@@ -402,13 +610,220 @@ export class Sim {
     }
   }
 
-  // ---- the arena game ------------------------------------------------------
+  // ---- totems and quests ----------------------------------------------------
 
-  startGame(starter: Player) {
+  private useTotem(p: Player, t: Totem) {
+    if (t.kind === 'revive') {
+      p.ghost = false;
+      p.pos = add(t.pos, scale(fromHeading(p.facing), -1.2));
+      if (this.world.blocked(p.pos)) p.pos = this.world.findLand(this.rng, t.pos, 1, 2.5);
+      p.safeUntil = this.time + REVIVE_SAFE_SECONDS;
+      p.stamina = staminaMax(p.skills);
+      p.exhausted = false;
+      this.log('revive', `${p.name} came back to life at a revival totem`, 'info', [p.id], t.pos);
+      this.relocateTotem(t, REVIVE_TOTEM_RESPAWN);
+      return;
+    }
+    const kind: QuestKind = t.kind;
+    const item: Item = kind === 'angel' ? 'shield' : this.rng.next() < 0.5 ? 'sword' : 'bow';
+    p.item = item;
+    p.quest = { kind, until: this.time + QUEST_SECONDS, count: 0 };
+    p.action = null;
+    p.readyAt = this.time + 0.3;
+    p.pickTarget = null;
+    p.pickProgress = 0;
+    const text =
+      kind === 'devil'
+        ? `${p.name} took the devil's quest and has a ${item}`
+        : `${p.name} took the angel's quest and has a shield`;
+    this.log('quest', text, kind === 'devil' ? 'bad' : 'good', [p.id], t.pos);
+    this.relocateTotem(t, QUEST_TOTEM_RESPAWN);
+  }
+
+  private endQuest(p: Player) {
+    const q = p.quest!;
+    const what = q.kind === 'devil' ? `${q.count} kill${q.count === 1 ? '' : 's'}` : `${q.count} disarmed`;
+    this.log('questEnd', `${p.name}'s ${q.kind} quest is over: ${what}`, 'info', [p.id]);
+    p.quest = null;
+    p.item = null;
+    p.action = null;
+  }
+
+  private relocateTotem(t: Totem, after: number) {
+    t.pos = this.findTotemSpot();
+    t.readyAt = this.time + after;
+  }
+
+  /** Somewhere on dry, open land, away from hunt areas and other totems. */
+  findTotemSpot(near?: Vec2): Vec2 {
+    const w = this.world;
+    const lim = w.halfSize - 15;
+    for (let attempt = 0; attempt < 600; attempt++) {
+      const relax = attempt > 400;
+      const c = near
+        ? add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60)))
+        : v(this.rng.range(-lim, lim), this.rng.range(-lim, lim));
+      if (Math.abs(c.x) > lim || Math.abs(c.z) > lim) continue;
+      if (w.blocked(c) || w.streamDistAt(c) < 4 || w.obstaclesNear(c, 2).length > 0) continue;
+      if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
+      if (!relax && this.totems.some((t) => dist(c, t.pos) < 25)) continue;
+      return c;
+    }
+    return w.findLand(this.rng, w.spawnPoint, 6, 20);
+  }
+
+  // ---- combat ----------------------------------------------------------------
+
+  private use(p: Player, input: PlayerInput) {
+    if (p.ghost || !p.item || p.action || this.time < p.readyAt) return;
+    if (input.aim !== undefined) p.facing = input.aim;
+    p.pickTarget = null;
+    p.pickProgress = 0;
+    const t = this.time;
+    if (p.item === 'sword') {
+      p.action = { kind: 'swing', start: t, end: t + SWORD_WINDUP };
+      this.log('swing', `${p.name} raises a sword`, 'info', [p.id], p.pos);
+    } else if (p.item === 'bow') {
+      p.action = { kind: 'draw', start: t, end: t + BOW_DRAW };
+    } else {
+      p.action = { kind: 'block', start: t, end: t + BLOCK_TIME };
+      p.readyAt = t + BLOCK_COOLDOWN;
+      this.shieldBash(p);
+    }
+  }
+
+  private stepAction(p: Player, input: PlayerInput) {
+    const a = p.action;
+    if (!a) return;
+    // A drawn bow and a raised shield follow the aim; a swing is committed.
+    if (a.kind !== 'swing' && input.aim !== undefined) p.facing = input.aim;
+    if (a.kind === 'block') {
+      if (this.time >= a.end) p.action = null;
+      else this.shieldBash(p);
+      return;
+    }
+    if (this.time < a.end) return;
+    p.action = null;
+    if (a.kind === 'swing') {
+      p.readyAt = this.time + SWORD_COOLDOWN - SWORD_WINDUP;
+      this.strike(p);
+    } else {
+      p.readyAt = this.time + BOW_COOLDOWN - BOW_DRAW;
+      const dir = fromHeading(p.facing);
+      this.arrows.push({ id: this.nextArrowId++, owner: p.id, pos: add(p.pos, scale(dir, PLAYER_RADIUS + 0.2)), dir, traveled: 0 });
+      this.log('shoot', `${p.name} shoots an arrow`, 'info', [p.id], p.pos);
+    }
+  }
+
+  /** Whether a raised shield faces something coming from the given point. */
+  private shieldFaces(p: Player, from: Vec2): boolean {
+    return this.isBlocking(p) && Math.abs(angleDiff(heading(sub(from, p.pos)), p.facing)) <= BLOCK_ARC;
+  }
+
+  private strike(p: Player) {
+    for (const q of this.players) {
+      if (q === p || !this.canBeHit(q)) continue;
+      const d = dist(p.pos, q.pos);
+      if (d > SWORD_RANGE || Math.abs(angleDiff(heading(sub(q.pos, p.pos)), p.facing)) > SWORD_ARC) continue;
+      if (this.shieldFaces(q, p.pos)) {
+        this.log('block', `${q.name} blocked ${p.name}'s sword`, 'good', [q.id, p.id], q.pos);
+        this.disarm(p, q);
+        return; // the blocked swing ends the attack
+      }
+      this.kill(q, p, 'sword');
+    }
+  }
+
+  private shieldBash(p: Player) {
+    for (const q of this.players) {
+      if (q === p || q.ghost || (q.item !== 'sword' && q.item !== 'bow')) continue;
+      if (dist(p.pos, q.pos) > BASH_RANGE + PLAYER_RADIUS) continue;
+      if (Math.abs(angleDiff(heading(sub(q.pos, p.pos)), p.facing)) > BLOCK_ARC) continue;
+      this.disarm(q, p);
+    }
+  }
+
+  private stepArrows(dt: number) {
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      const a = this.arrows[i];
+      const step = ARROW_SPEED * dt;
+      let gone = false;
+      // Sub-steps so a fast arrow cannot skip over a player.
+      for (let s = 0; s < 3 && !gone; s++) {
+        a.pos = add(a.pos, scale(a.dir, step / 3));
+        a.traveled += step / 3;
+        if (a.traveled > ARROW_RANGE) gone = true;
+        else if (this.world.obstaclesNear(a.pos, 0.1).some((o) => dist(o.pos, a.pos) < o.radius)) gone = true;
+        else if (this.world.groundAt(a.pos) - this.world.groundAt(sub(a.pos, scale(a.dir, a.traveled))) > 3.5) gone = true;
+        else {
+          for (const q of this.players) {
+            if (q.id === a.owner || !this.canBeHit(q) || dist(q.pos, a.pos) > ARROW_HIT_RADIUS) continue;
+            const shooter = this.player(a.owner);
+            if (this.shieldFaces(q, sub(a.pos, a.dir))) {
+              this.log('block', `${q.name} blocked an arrow${shooter ? ` from ${shooter.name}` : ''}`, 'good', [q.id, a.owner], q.pos);
+            } else {
+              this.kill(q, shooter, 'arrow');
+            }
+            gone = true;
+            break;
+          }
+        }
+      }
+      if (gone) this.arrows.splice(i, 1);
+    }
+  }
+
+  private kill(q: Player, by: Player | undefined, how: 'sword' | 'arrow') {
+    q.ghost = true;
+    q.item = null;
+    q.quest = null;
+    q.action = null;
+    q.pickTarget = null;
+    q.pickProgress = 0;
+    q.sense = null;
+    q.sprinting = false;
+    q.stats.deaths++;
+    let bonus = '';
+    if (by) {
+      by.stats.kills++;
+      if (by.quest?.kind === 'devil') {
+        by.quest.count++;
+        by.prestige += PRESTIGE_PER_KILL;
+        bonus = ` (+${PRESTIGE_PER_KILL})`;
+      }
+    }
+    const verb = how === 'sword' ? 'cut down' : 'shot';
+    this.log(
+      'kill',
+      `${by ? by.name : 'Someone'} ${verb} ${q.name}${bonus}. ${q.name} is a ghost now`,
+      'bad',
+      by ? [by.id, q.id] : [q.id],
+      q.pos,
+    );
+  }
+
+  private disarm(q: Player, by: Player) {
+    q.item = null;
+    q.action = null;
+    if (q.quest) q.quest = null;
+    by.stats.disarms++;
+    let bonus = '';
+    if (by.quest?.kind === 'angel') {
+      by.quest.count++;
+      by.prestige += PRESTIGE_PER_DISARM;
+      bonus = ` (+${PRESTIGE_PER_DISARM})`;
+    }
+    this.log('disarm', `${by.name} disarmed ${q.name}${bonus}`, 'good', [by.id, q.id], q.pos);
+  }
+
+  // ---- the flower hunts ------------------------------------------------------
+
+  startGame(spot: HuntSpot, starter: Player) {
     const id = this.nextGameId++;
-    const flowerIds = this.spawnFlowers(id);
-    this.game = {
+    const flowerIds = this.spawnFlowers(spot.arena, id);
+    spot.game = {
       id,
+      arenaId: spot.arena.id,
       startedBy: starter.id,
       timeLeft: GAME_DURATION,
       flowerIds,
@@ -418,11 +833,10 @@ export class Sim {
       emptyTime: 0,
     };
     starter.stats.games++;
-    this.log('claim', `${starter.name} started a flower hunt`, 'info', [starter.id]);
+    this.log('claim', `${starter.name} started a flower hunt`, 'info', [starter.id], spot.arena.center);
   }
 
-  private spawnFlowers(gameId: number): number[] {
-    const a = this.arena;
+  private spawnFlowers(a: Arena, gameId: number): number[] {
     const ids: number[] = [];
     const hiddenCount = Math.round(FLOWERS_PER_GAME * HIDDEN_FLOWER_SHARE);
     const bushes = this.world.bushesNear(a.center, a.radius - 1);
@@ -434,7 +848,7 @@ export class Sim {
         pos = add(b.pos, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(0, b.radius * 0.4)));
         hidden = true;
       } else {
-        pos = this.openSpot();
+        pos = this.openSpot(a);
       }
       const f: Flower = {
         id: this.nextFlowerId++,
@@ -451,9 +865,8 @@ export class Sim {
     return ids;
   }
 
-  private openSpot(): Vec2 {
+  private openSpot(arena: Arena): Vec2 {
     const w = this.world;
-    const arena = this.arena;
     for (let attempt = 0; attempt < 200; attempt++) {
       const a = this.rng.range(0, Math.PI * 2);
       const r = 2.5 + Math.sqrt(this.rng.next()) * (arena.radius - 4);
@@ -466,20 +879,20 @@ export class Sim {
     return add(arena.center, v(1.5, 0));
   }
 
-  private updateGame(dt: number) {
-    const g = this.game;
+  private updateGame(h: HuntSpot, dt: number) {
+    const g = h.game;
     if (!g) return;
     g.timeLeft -= dt;
-    const anyone = this.players.some((p) => this.isHunting(p));
+    const anyone = this.players.some((p) => !p.ghost && dist(p.pos, h.arena.center) <= h.arena.radius + 4);
     g.emptyTime = anyone ? 0 : g.emptyTime + dt;
     const remaining = g.flowerIds.filter((id) => this.flower(id)!.state === 'growing').length;
-    if (g.emptyTime >= ABANDON_SECONDS) this.endGame('abandoned');
-    else if (remaining === 0) this.endGame('cleared');
-    else if (g.timeLeft <= 0) this.endGame('time');
+    if (g.emptyTime >= ABANDON_SECONDS) this.endGame(h, 'abandoned');
+    else if (remaining === 0) this.endGame(h, 'cleared');
+    else if (g.timeLeft <= 0) this.endGame(h, 'time');
   }
 
-  endGame(reason: EndReason) {
-    const g = this.game;
+  endGame(h: HuntSpot, reason: EndReason) {
+    const g = h.game;
     if (!g) return;
     for (const id of g.flowerIds) {
       const f = this.flower(id)!;
@@ -487,6 +900,8 @@ export class Sim {
     }
     const result: GameResult = {
       gameId: g.id,
+      arenaId: h.arena.id,
+      center: { ...h.arena.center },
       startedBy: g.startedBy,
       picks: { ...g.picks },
       picked: g.picked,
@@ -495,8 +910,8 @@ export class Sim {
       endedAt: this.time,
     };
     this.results.push(result);
-    this.game = null;
-    this.arenaFreeAt = this.time + ARENA_REST_SECONDS;
+    h.game = null;
+    h.freeAt = this.time + ARENA_REST_SECONDS;
     // Drop finished flowers from memory so the list stays small.
     for (let i = this.flowers.length - 1; i >= 0; i--) {
       if (this.flowers[i].gameId === g.id) this.flowers.splice(i, 1);
@@ -507,32 +922,43 @@ export class Sim {
     const top = best ? this.player(Number(best[0])) : undefined;
     this.log(
       'end',
-      `The flower hunt ended, ${why}: ${g.picked} picked, ${g.trampled} trampled` +
+      `A flower hunt ended, ${why}: ${g.picked} picked, ${g.trampled} trampled` +
         (top ? `. Most flowers: ${top.name} (${best[1]})` : ''),
       'info',
       Object.keys(g.picks).map(Number),
+      h.arena.center,
     );
-    this.moveArena();
+    this.moveArena(h);
   }
 
-  /** The next hunt happens somewhere else in the landscape. */
-  moveArena() {
-    const from = this.arena;
-    const next =
-      this.world.findArenaSite(this.rng, from.center, 55, 120, from.id + 1) ??
-      this.world.findArenaSite(this.rng, from.center, 30, 220, from.id + 1);
+  /** A hunt spot moves somewhere else in the landscape after its hunt. */
+  moveArena(h: HuntSpot) {
+    const from = h.arena;
+    const next = this.findHuntSite(from.center, 55, 120, h) ?? this.findHuntSite(from.center, 30, 220, h);
     if (!next) return;
-    this.arena = next;
+    h.arena = next;
+    // A totem that now stands in the new hunt area moves out of the way.
+    for (const t of this.totems) {
+      if (dist(t.pos, next.center) < next.radius + 6) t.pos = this.findTotemSpot();
+    }
     const d = Math.round(dist(from.center, next.center));
-    const dirs = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
-    // On screen, north is -z (the top of the map).
-    const ang = Math.atan2(next.center.x - from.center.x, -(next.center.z - from.center.z));
-    const dir = dirs[(Math.round(ang / (Math.PI / 4)) + 8) % 8];
-    this.log('arena', `The next flower hunt is ${d} m ${dir} of here. Follow the light beam`, 'info', []);
+    this.log('arena', `A new flower hunt spot appeared ${d} m ${compassDir(from.center, next.center)} of the last one`, 'info', [], next.center);
   }
 
-  /** Whether a position counts as in the arena. */
+  /** A site for a hunt spot that keeps its distance from the other spots. */
+  private findHuntSite(near: Vec2, minDist: number, maxDist: number, self?: HuntSpot): Arena | null {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const a = this.world.findArenaSite(this.rng, near, minDist, maxDist, this.nextArenaId);
+      if (!a) return null;
+      if (this.hunts.some((h) => h !== self && dist(h.arena.center, a.center) < h.arena.radius + a.radius + 15)) continue;
+      this.nextArenaId++;
+      return a;
+    }
+    return null;
+  }
+
+  /** Whether a position is in any hunt area. */
   inArena(p: Vec2) {
-    return insideArena(this.arena, p);
+    return this.hunts.some((h) => insideArena(h.arena, p));
   }
 }

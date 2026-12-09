@@ -46,7 +46,8 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| E (hold) | Start a hunt at the marker stone; pick a flower |
+| E (hold) | Start a hunt at the marker stone; take a totem's quest; revive as a ghost; pick a flower |
+| F or click | Attack (sword or bow) or raise the shield, toward where the camera looks |
 | Q | Sixth sense: a light beam marks the nearest flower |
 | M | Music on or off |
 | H / P | Help / pause (pause only works when playing alone) |
@@ -55,15 +56,27 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| One game per arena | One hunt runs at a time. The marker stone's flag, a ring on the ground and a light beam show where it is and whether a hunt is running |
-| Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the marker stone is in the middle. The next one appears 55 to 120 m away |
+| One game per arena | There are three hunt spots on the map, each with its own game. The marker stone's flag, a ring on the ground and a light beam show where they are: green when free, pink while a hunt runs |
+| Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the marker stone is in the middle. After its hunt a spot moves 55 to 120 m away, keeping its distance from the other spots |
 | Claiming an arena | Press E at the marker. It is free for all: there are no teams |
 | Claimed until it ends or times out | A hunt lasts 90 s, ends early when no flowers are left, and stops when nobody has been in the hunt area for 15 s. The player who started it has no special role after that |
 | Arenas stay open | Anyone can walk in during a hunt and pick flowers. Sprinting over a flower in the open tramples it |
 | Rewards | Everyone earns 10 Prestige per flower they pick, whoever started the hunt |
-| No killing in sports | There is no contact between players at all |
+| No killing in sports | Flower hunts have no contact between players. Fighting happens through the quest totems instead |
 | Main skills: Sight, Sixth sense: quests, Running | 12 skill points to spend before playing. Sight sets how far you see flowers (and bush-hidden ones), Sixth sense the range and recharge of the flower sense, Running sprint speed and stamina |
 | Prestige visible on every player | Shown on name tags and the leaderboard |
+| Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of three revival totems; each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+
+## Totems and fights
+
+| Totem | What it does |
+| --- | --- |
+| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 20 Prestige per kill. A sword is raised for 0.4 s before it strikes everyone in a short arc in front. Arrows fly at 26 m/s for up to 40 m and stop at trees and boulders |
+| Angel (gold) | Press E for a shield and a 60 s quest to disarm the armed: 20 Prestige each. Raising the shield covers your front for 0.3 s (then 0.9 s before you can raise it again). A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
+| Revival (cyan) | A ghost presses E to come back |
+
+A devil or angel totem moves somewhere else when its quest is taken and returns 30 s later. Quests end when the
+time runs out, or when you are disarmed or killed. The numbers live at the top of `src/sim/sim.ts`.
 
 ## AI players
 
@@ -71,18 +84,22 @@ Because there is only one human tester, the game adds AI players (`src/sim/ai.ts
 rules: they only know flowers they have seen or sensed, they use the same speeds, stamina and abilities, and
 they act only through the same input a keyboard produces.
 
-Everyone plays for themselves. Each AI player has its own build and personality: Bram is a keen all-rounder, Ilse
-is a fast runner who never starts hunts but loves to join them, Joost relies on Sixth sense, Noor has sharp eyes
-and slow legs, Fenna is a careful searcher, and Tijs is a careless sprinter who sometimes tramples flowers.
-AI players walk to the hunt area (finding their way over bridges), start a hunt when it is free (after giving
-you a head start), and usually join hunts that others start, yours included.
+Everyone plays for themselves. Each AI player has its own build and personality: Bram is a keen all-rounder who
+likes the angel's quest, Ilse is a fast runner who never starts hunts but loves to join them and to take the devil's
+quest, Joost relies on Sixth sense and has quick shield reflexes, Noor has sharp eyes and slow legs, Fenna is a
+careful searcher, and Tijs is a careless sprinter who tramples flowers and likes a fight.
+AI players walk to the hunt spots (finding their way over bridges), start hunts when a spot is free (after giving
+you a head start), and usually join hunts that others start, yours included. Now and then they walk to a quest
+totem. With a sword they close in and swing, with a bow they keep their distance and lead their shots, with a
+shield they go after armed players. Their blocks are not perfect: each attack gets one roll against their
+reflexes. As ghosts they walk to the nearest revival totem.
 
 The number of AI players is chosen on the start screen.
 
 ## Code layout
 
 - `src/sim/`: the game rules and AI, with no rendering, so they run headless in tests.
-  - `sim.ts`: players, movement, picking, trampling, and the arena game.
+  - `sim.ts`: players, movement, picking, trampling, the hunt spots, totems, quests and combat.
   - `ai.ts`: bot brains and the director that runs them.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
   - `world.ts`: the generated landscape (height map, streams, bridges, props) and picking hunt areas.
@@ -96,6 +113,6 @@ The number of AI players is chosen on the start screen.
 
 ## Not in this prototype
 
-Multiplayer networking, combat, wounds, the wider world and other sport games. The open design questions in
+Directional combat, wounds, the wider world and other sport games. The open design questions in
 the Sport games section (whether interferers should gain, queues for the arena, how much Prestige sports pay)
 are answered here with simple placeholder choices that are easy to change.

@@ -128,7 +128,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     run(sim, me, (input, step) => {
       const i = input.read(step);
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense } : i;
+      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);
@@ -189,7 +189,8 @@ function run(
 ) {
   $('menu').style.display = 'none';
   const view = new WorldView($('app'), sim, me);
-  view.cameraYaw = Math.atan2(sim.arena.center.x - me.pos.x, sim.arena.center.z - me.pos.z);
+  const firstHunt = sim.nearestHunt(me.pos)!.arena.center;
+  view.cameraYaw = Math.atan2(firstHunt.x - me.pos.x, firstHunt.z - me.pos.z);
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);
@@ -205,10 +206,12 @@ function run(
 
   // Sound effects for what happens to or by the player, and the music's mood.
   let heardSeq = 0;
-  const near = (id: number) => {
+  const near = (id: number, r = 12) => {
     const p = sim.player(id);
-    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < 12;
+    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < r;
   };
+  const close = (at: { x: number; z: number } | undefined, r: number) =>
+    !!at && Math.hypot(at.x - me.pos.x, at.z - me.pos.z) < r;
   let lastSenseUntil = -1;
   const sounds = () => {
     for (const e of sim.events) {
@@ -216,18 +219,29 @@ function run(
       heardSeq = e.seq;
       const [actor] = e.involves;
       const byMe = actor === me.id;
+      const mine = e.involves.includes(me.id);
       const sfx: Sfx | null =
-        e.type === 'claim' ? 'claim'
-        : e.type === 'end' ? (sim.inArena(me.pos) || e.involves.includes(me.id) ? 'end' : null)
+        e.type === 'claim' ? (byMe || close(e.at, 60) ? 'claim' : null)
+        : e.type === 'end' ? (close(e.at, 40) || mine ? 'end' : null)
         : e.type === 'pick' ? (byMe ? 'pick' : null)
         : e.type === 'trample' ? (byMe || near(actor) ? 'trample' : null)
+        : e.type === 'quest' ? (byMe ? 'quest' : close(e.at, 40) ? 'questFar' : null)
+        : e.type === 'swing' ? (byMe || close(e.at, 25) ? 'swing' : null)
+        : e.type === 'shoot' ? (byMe || close(e.at, 30) ? 'shoot' : null)
+        : e.type === 'block' ? (mine || close(e.at, 25) ? 'block' : null)
+        : e.type === 'kill' ? (mine || close(e.at, 30) ? 'kill' : null)
+        : e.type === 'disarm' ? (mine || close(e.at, 30) ? 'disarm' : null)
+        : e.type === 'revive' ? (byMe ? 'revive' : null)
         : null;
       if (sfx) music.play(sfx);
     }
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
-    const g = sim.game;
-    music.mood = !g ? 'calm' : sim.isHunting(me) && g.timeLeft < 15 ? 'urgent' : 'hunt';
+    const g = sim.huntOf(me)?.game;
+    music.mood = me.quest
+      ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
+      : g ? (g.timeLeft < 15 ? 'urgent' : 'hunt')
+      : 'calm';
     $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
   };
 

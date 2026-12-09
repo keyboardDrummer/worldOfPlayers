@@ -1,10 +1,12 @@
 import { angleDiff, dist, heading, sub } from './sim/math';
-import { CLAIM_RANGE, GameResult, PRESTIGE_PER_FLOWER, Player, Sim } from './sim/sim';
+import { CLAIM_RANGE, GameResult, PRESTIGE_PER_FLOWER, Player, Sim, TotemKind, compassDir } from './sim/sim';
+import { Vec2 } from './sim/math';
 import { senseCooldown, staminaMax } from './sim/skills';
 import { WorldView, escapeHtml } from './render/view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
+const TOTEM_COLORS: Record<TotemKind, string> = { devil: '#ff3b30', angel: '#ffd54a', revive: '#5ff0ff' };
 const fmt = (s: number) => {
   const t = Math.max(0, Math.ceil(s));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -37,8 +39,6 @@ export class Hud {
   update(dt: number) {
     const sim = this.sim;
     const me = this.me;
-    const g = sim.game;
-
     // Meters every frame.
     this.stamina.style.width = `${(me.stamina / staminaMax(me.skills)) * 100}%`;
     this.stamina.classList.toggle('exhausted', me.exhausted);
@@ -63,33 +63,71 @@ export class Hud {
     if (this.slowTimer > 0) return;
     this.slowTimer = 0.1;
 
-    // Arena status.
-    if (g) {
+    // Status line: ghost, quest, hunt, or where to go.
+    const spot = sim.huntOf(me);
+    const g = spot?.game;
+    const q = me.quest;
+    if (me.ghost) {
+      const t = this.nearestTotem('revive');
+      this.status.innerHTML =
+        '<b>You are a ghost.</b> Walk to a <span class="revive">revival totem</span> (cyan light) and press <kbd>E</kbd> to come back' +
+        (t ? ` · nearest ${Math.round(dist(me.pos, t.pos))} m ${compassDir(me.pos, t.pos)}` : ' · one will appear soon');
+    } else if (q) {
+      const left = fmt(q.until - sim.time);
+      this.status.innerHTML =
+        q.kind === 'devil'
+          ? `<b class="devil">Devil quest</b> · ${left} · ${q.count} kill${q.count === 1 ? '' : 's'} · <kbd>F</kbd>/click: ${me.item === 'bow' ? 'shoot' : 'swing'}`
+          : `<b class="angel">Angel quest</b> · ${left} · ${q.count} disarmed · <kbd>F</kbd>/click: shield up`;
+    } else if (g && spot) {
       const remaining = g.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
-      const d = Math.round(dist(me.pos, sim.arena.center));
-      const inside = sim.isHunting(me);
       this.status.innerHTML =
         `<b>Flower hunt</b> · ${fmt(g.timeLeft)} · ${remaining} flowers left` +
         ` · you picked <b>${g.picks[me.id] ?? 0}</b>` +
-        (inside ? '' : ` · ${d} m away, follow the light beam`) +
         (g.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - g.emptyTime)}</span>` : '');
-    } else if (sim.time < sim.arenaFreeAt) {
-      this.status.textContent = 'A new flower hunt is getting ready…';
     } else {
-      const d = Math.round(dist(me.pos, sim.arena.center));
-      this.status.innerHTML =
-        d > sim.arena.radius
-          ? `A flower hunt is <b>free</b> ${d} m away. Follow the green light beam.`
-          : 'This flower hunt is <b>free</b>. Start it at the marker stone in the middle.';
+      const running = sim.nearestHunt(me.pos, (h) => !!h.game);
+      const free = sim.nearestHunt(me.pos, (h) => !h.game && sim.time >= h.freeAt);
+      const near = sim.nearestHunt(me.pos)!;
+      if (near && !near.game && dist(me.pos, near.arena.center) < near.arena.radius) {
+        this.status.innerHTML =
+          sim.time < near.freeAt
+            ? 'A new flower hunt is getting ready…'
+            : 'This flower hunt is <b>free</b>. Start it at the marker stone in the middle.';
+      } else {
+        const parts: string[] = [];
+        if (running) parts.push(`a hunt is <b>running</b> ${this.where(running.arena.center)}`);
+        if (free) parts.push(`a hunt is <b>free</b> ${this.where(free.arena.center)}`);
+        this.status.innerHTML = parts.length
+          ? 'Flower hunts: ' + parts.join(', ') + '. Follow the light beams.'
+          : 'New flower hunts are getting ready…';
+      }
     }
 
     // Contextual prompt.
     let prompt = '';
-    if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
+    const totem = sim.usableTotem(me);
+    const nearQuestTotem = sim.totems.find(
+      (t) => t.kind !== 'revive' && t.readyAt <= sim.time && dist(me.pos, t.pos) < 4,
+    );
+    if (totem?.kind === 'revive') prompt = 'Press <kbd>E</kbd> to come back to life';
+    else if (totem?.kind === 'devil')
+      prompt = "Press <kbd>E</kbd> for the devil's quest: a sword or a bow, and 60 seconds to hunt players";
+    else if (totem?.kind === 'angel')
+      prompt = "Press <kbd>E</kbd> for the angel's quest: a shield, and 60 seconds to disarm anyone armed";
+    else if (nearQuestTotem && !me.ghost && me.quest) prompt = 'Finish your quest first';
+    else if (me.ghost) prompt = '';
+    else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
     else if (me.pickTarget !== null) prompt = 'Picking…';
     else if (sim.growingFlowers().some((f) => sim.canSee(me, f) && dist(f.pos, me.pos) <= 1.6))
       prompt = 'Hold <kbd>E</kbd> to pick';
-    else if (!g && dist(me.pos, sim.arena.center) < CLAIM_RANGE + 4) prompt = 'Walk up to the marker stone';
+    else {
+      const threat = sim.players.find(
+        (o) => o !== me && !o.ghost && (o.item === 'sword' || o.item === 'bow') && dist(o.pos, me.pos) < 18,
+      );
+      if (threat) prompt = `<span class="warn">Careful: ${escapeHtml(threat.name)} has a ${threat.item} nearby</span>`;
+      else if (sim.hunts.some((h) => !h.game && dist(me.pos, h.arena.center) < CLAIM_RANGE + 4))
+        prompt = 'Walk up to the marker stone';
+    }
     this.prompt.innerHTML = prompt;
     this.prompt.style.display = prompt ? 'block' : 'none';
 
@@ -97,6 +135,7 @@ export class Hud {
     for (const e of sim.events) {
       if (e.seq <= this.lastEventSeq) continue;
       this.lastEventSeq = e.seq;
+      if (e.type === 'swing' || e.type === 'shoot') continue; // heard, not listed
       const div = document.createElement('div');
       div.className = `ev ${e.kind}` + (e.involves.includes(me.id) ? ' mine' : '');
       div.textContent = e.text;
@@ -119,10 +158,28 @@ export class Hud {
     // Result card for hunts the player took part in.
     while (this.shownResults < sim.results.length) {
       const r = sim.results[this.shownResults++];
-      if (r.picks[me.id] !== undefined || sim.inArena(me.pos) || r.startedBy === me.id) this.showResult(r);
+      if (r.picks[me.id] !== undefined || dist(me.pos, r.center) < 30) this.showResult(r);
     }
 
     this.drawMinimap();
+  }
+
+  private where(c: Vec2) {
+    return `${Math.round(dist(this.me.pos, c))} m ${compassDir(this.me.pos, c)}`;
+  }
+
+  private nearestTotem(kind: TotemKind) {
+    let best;
+    let bestD = Infinity;
+    for (const t of this.sim.totems) {
+      if (t.kind !== kind || t.readyAt > this.sim.time) continue;
+      const d = dist(this.me.pos, t.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
   }
 
   private showResult(r: GameResult) {
@@ -142,7 +199,7 @@ export class Hud {
       `<p>You picked <b>${mine}</b> of the ${r.picked} flowers picked${r.trampled ? `, and ${r.trampled} were trampled` : ''}.</p>` +
       `<p class="big">+${mine * PRESTIGE_PER_FLOWER} Prestige</p>` +
       (ranking ? `<ol class="ranking">${ranking}</ol>` : '') +
-      '<p class="hint">The next hunt is somewhere else: follow the light beam.</p>';
+      '<p class="hint">This hunt spot moves somewhere else now: follow the light beams.</p>';
     this.result.style.display = 'block';
     setTimeout(() => (this.result.style.display = 'none'), 7000);
   }
@@ -208,16 +265,33 @@ export class Hud {
     ctx.fillRect(0, 0, size, size);
     ctx.drawImage(this.terrain(), cx - range + w.halfSize, cz - range + w.halfSize, range * 2, range * 2, 0, 0, size, size);
 
-    // The hunt area.
-    const a = sim.arena;
-    const hunting = sim.game !== null;
-    ctx.strokeStyle = hunting ? '#ff5fa2' : '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = hunting ? '#ff5fa2' : '#55cc55';
-    ctx.fillRect(tx(a.center.x) - 3, tz(a.center.z) - 3, 6, 6);
+    // Hunt areas.
+    for (const h of sim.hunts) {
+      const a = h.arena;
+      const col = h.game ? '#ff5fa2' : sim.time < h.freeAt ? '#bbbbbb' : '#55cc55';
+      ctx.strokeStyle = h.game ? '#ff5fa2' : '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.fillRect(tx(a.center.x) - 3, tz(a.center.z) - 3, 6, 6);
+    }
+    // Totems as small diamonds.
+    for (const t of sim.totems) {
+      if (t.readyAt > sim.time) continue;
+      ctx.fillStyle = TOTEM_COLORS[t.kind];
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(tx(t.pos.x), tz(t.pos.z) - 5);
+      ctx.lineTo(tx(t.pos.x) + 4, tz(t.pos.z));
+      ctx.lineTo(tx(t.pos.x), tz(t.pos.z) + 5);
+      ctx.lineTo(tx(t.pos.x) - 4, tz(t.pos.z));
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     for (const f of sim.growingFlowers()) {
       if (!sim.canSee(me, f)) continue;
@@ -227,6 +301,7 @@ export class Hud {
       ctx.fill();
     }
     for (const p of sim.players) {
+      ctx.globalAlpha = p.ghost ? 0.4 : 1;
       ctx.fillStyle = hex(p.color);
       ctx.strokeStyle = p.id === me.id ? '#000' : 'rgba(0,0,0,0.4)';
       ctx.lineWidth = p.id === me.id ? 2 : 1;
@@ -234,6 +309,7 @@ export class Hud {
       ctx.arc(tx(p.pos.x), tz(p.pos.z), p.id === me.id ? 4.5 : 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
     // View direction.
     ctx.strokeStyle = '#fff';
@@ -242,17 +318,21 @@ export class Hud {
     ctx.lineTo(tx(me.pos.x) + Math.sin(this.view.cameraYaw) * 14, tz(me.pos.z) + Math.cos(this.view.cameraYaw) * 14);
     ctx.stroke();
 
-    // When the hunt area is off the map, point to it from the edge.
-    const dx = a.center.x - cx;
-    const dz = a.center.z - cz;
+    // Point from the edge to what matters off the map: a revival totem for a ghost, otherwise the nearest hunt.
+    const goalTotem = me.ghost ? this.nearestTotem('revive') : undefined;
+    const goalHunt = me.ghost ? undefined : (sim.nearestHunt(me.pos, (h) => !!h.game) ?? sim.nearestHunt(me.pos));
+    const goal = goalTotem ? goalTotem.pos : goalHunt?.arena.center;
+    const goalColor = goalTotem ? TOTEM_COLORS.revive : goalHunt?.game ? '#ff5fa2' : '#55cc55';
+    const dx = goal ? goal.x - cx : 0;
+    const dz = goal ? goal.z - cz : 0;
     const d = Math.hypot(dx, dz);
-    if (d > range - 4) {
+    if (goal && d > range - 4) {
       const ex = size / 2 + (dx / d) * (size / 2 - 10);
       const ez = size / 2 + (dz / d) * (size / 2 - 10);
       ctx.save();
       ctx.translate(ex, ez);
       ctx.rotate(Math.atan2(dz, dx));
-      ctx.fillStyle = hunting ? '#ff5fa2' : '#55cc55';
+      ctx.fillStyle = goalColor;
       ctx.strokeStyle = '#000';
       ctx.beginPath();
       ctx.moveTo(8, 0);
