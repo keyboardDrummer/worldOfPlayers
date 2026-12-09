@@ -206,6 +206,41 @@ A player gets the quest to stay alive for a set time, for example 2 hours. Takin
 - *Open:* is the quest chosen by the player, or assigned at random?
 - *Open:* does the reward grow the longer they survive?
 
+## Sport games
+
+Sport games are short, self-contained games played in dedicated arenas for Prestige. They give players something to do between quests and give each skill a showcase. They also stay true to open PvP: anyone can walk in and interfere.
+
+### Arena rules
+
+- **One game per arena.** Each sport game has its own dedicated area in the world (an orchard, a shooting range, a race course). Only one game can run in an arena at a time.
+- **Claiming an arena.** A player or group starts a game at the arena's marker. It is then claimed until the game ends or times out.
+- **Arenas stay open.** Other players can still enter while a game runs. They can steal targets, block the course, set traps, or attack the players. This is allowed and expected.
+- **Rewards.** Finishing a game well pays Prestige to the players who started it. Interferers earn nothing from the game itself, unless the game says otherwise (for example, a stolen flower).
+- *Open:* should interferers be able to *gain* from it (stealing the reward), or only spoil it?
+- *Open:* is there a waiting queue, or does the next player just grab the arena when it is free?
+
+### Prioritized list
+
+Priority is a mix of how simple the game is to build and how well it shows off the core ideas (skills, evasion, interference). The first three make a good first set.
+
+| Priority | Game | How it plays | Main skills | How others can mess with it |
+| --- | --- | --- | --- | --- |
+| 1 | Flower hunt (R) | Flowers are hidden around an orchard or meadow. Pick as many as you can before the timer runs out. | Sight, Sixth sense: quests, Running | Pick the flowers first, trample them, chase the picker off |
+| 2 | Pigeon shoot (R) | Pigeons sit on tree branches and fly off when startled. Hit as many as you can in a set time with bow or gun. | Ranged attack, Sneaking, Sight | Make noise to scare the pigeons off, shoot them first, shoot at the shooter |
+| 3 | Checkpoint race | Run a marked course through checkpoints against the clock. | Running, Climbing, Jumping and landing, Endurance | Block paths, knock runners off ledges, place traps |
+| 4 | Hide and seek | One player hides in the arena; the others have a set time to find them. | Hiding, Sneaking, Sight, Hearing | Give away the hider's spot, or hunt the seekers |
+| 5 | Climbing tower | Reach the top of a tall tower or cliff the fastest. | Climbing, Endurance | Shoot climbers, cut ropes, drop things from above |
+| 6 | Catch the runaway | Catch a fast animal (for example a pig or a goat) loose in a pen. | Running, Beast handling, Dodging | Scare the animal, grab it first, trip the catcher |
+| 7 | Egg relay | Carry a fragile item through an obstacle course without breaking it. Practice for transport quests. | Hauling, Jumping and landing, Running | Bump the carrier, throw things at the egg |
+| 8 | Target throwing | Throw knives, axes or bombs at moving targets. | Throwing, Sight | Move or destroy targets, shoot the thrower |
+| 9 | Cart race | Race carts or vehicles on a dirt track. Needs vehicles to be built first. | Driving, Repair | Damage carts, block the track, place explosives |
+| 10 | King of the hill | Teams hold a hilltop zone for as long as they can. A team sport and a fighting sport. | Melee attack, Blocking, Leadership | Third parties join in and attack both teams |
+
+### Open questions
+
+- *Open:* do sport games pay enough Prestige to matter, or are they mostly for fun and practice?
+- *Open:* can players build their own arenas with Crafting buildings, or are arenas fixed in the world?
+
 ## Organizations
 
 The game succeeds when players build lasting groups with roles, payroll and rivals. The systems above should each feed one of these group types.
