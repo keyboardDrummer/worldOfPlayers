@@ -175,13 +175,12 @@ export class Host {
       if (!p) return;
       const i = msg.input;
       const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
-      // Sense and shove are one-shot: keep them set until the game has used them.
+      // Sense is one-shot: keep it set until the game has used it.
       p.input = {
         move: clampLen(v(num(i?.move?.x), num(i?.move?.z)), 1),
         sprint: !!i?.sprint,
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
-        shove: p.input.shove || !!i?.shove,
       };
     }
   }

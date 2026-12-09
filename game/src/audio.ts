@@ -8,7 +8,7 @@
  * - urgent: the last 15 seconds of your own hunt, with hi-hats on top
  */
 export type Mood = 'calm' | 'hunt' | 'urgent';
-export type Sfx = 'claim' | 'pick' | 'stolen' | 'steal' | 'trample' | 'shove' | 'shoved' | 'end' | 'sense';
+export type Sfx = 'claim' | 'pick' | 'trample' | 'end' | 'sense';
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -288,29 +288,10 @@ export class Music {
         tone(84, 0, 0.15);
         tone(91, 0.07, 0.3);
         break;
-      case 'steal':
-        tone(79, 0, 0.12, 'square', 0.08);
-        tone(86, 0.06, 0.2, 'square', 0.08);
-        break;
-      case 'stolen':
-        tone(76, 0, 0.15, 'sawtooth', 0.08);
-        tone(70, 0.1, 0.3, 'sawtooth', 0.08);
-        break;
       case 'trample':
         this.noiseHit(t, 0.35, 0.18, 'lowpass', 600, this.sfxBus);
         tone(55, 0, 0.2, 'sine', 0.2);
         break;
-      case 'shove':
-      case 'shoved': {
-        const o = ctx.createOscillator();
-        o.frequency.setValueAtTime(s === 'shoved' ? 220 : 160, t);
-        o.frequency.exponentialRampToValueAtTime(60, t + 0.15);
-        o.connect(this.env(t, 0.003, 0.4, 0.18, this.sfxBus));
-        o.start(t);
-        o.stop(t + 0.25);
-        this.noiseHit(t, 0.15, 0.08, 'lowpass', 1500, this.sfxBus);
-        break;
-      }
       case 'sense':
         [88, 91, 96].forEach((n, i) => tone(n, i * 0.05, 0.6, 'sine', 0.08));
         break;

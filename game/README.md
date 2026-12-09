@@ -48,7 +48,6 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | Shift | Sprint (Running skill), costs stamina |
 | E (hold) | Start a hunt at the marker stone; pick a flower |
 | Q | Sixth sense: a light beam marks the nearest flower |
-| F or click | Shove the player in front of you |
 | M | Music on or off |
 | H / P | Help / pause (pause only works when playing alone) |
 
@@ -56,13 +55,13 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| One game per arena | One hunt runs at a time. The marker stone's flag, a ring on the ground and a light beam show where it is and who holds it |
+| One game per arena | One hunt runs at a time. The marker stone's flag, a ring on the ground and a light beam show where it is and whether a hunt is running |
 | Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the marker stone is in the middle. The next one appears 55 to 120 m away |
 | Claiming an arena | Press E at the marker. It is free for all: there are no teams |
-| Claimed until it ends or times out | A hunt lasts 90 s, ends early when no flowers are left, and times out (no reward) if its owner stays out of the hunt area for 15 s |
-| Arenas stay open | Anyone can walk in during a hunt and steal flowers, trample them (sprint over them) or shove the pickers |
-| Rewards | The player who started the hunt earns 10 Prestige per flower they pick. A stolen flower pays the thief 5 |
-| No killing in sports | Shoves only knock back and interrupt picking. Nobody can be hurt |
+| Claimed until it ends or times out | A hunt lasts 90 s, ends early when no flowers are left, and stops when nobody has been in the hunt area for 15 s. The player who started it has no special role after that |
+| Arenas stay open | Anyone can walk in during a hunt and pick flowers. Sprinting over a flower in the open tramples it |
+| Rewards | Everyone earns 10 Prestige per flower they pick, whoever started the hunt |
+| No killing in sports | There is no contact between players at all |
 | Main skills: Sight, Sixth sense: quests, Running | 12 skill points to spend before playing. Sight sets how far you see flowers (and bush-hidden ones), Sixth sense the range and recharge of the flower sense, Running sprint speed and stamina |
 | Prestige visible on every player | Shown on name tags and the leaderboard |
 
@@ -72,18 +71,18 @@ Because there is only one human tester, the game adds AI players (`src/sim/ai.ts
 rules: they only know flowers they have seen or sensed, they use the same speeds, stamina and abilities, and
 they act only through the same input a keyboard produces.
 
-Everyone plays for themselves. Each AI player has its own build and personality: Bram plays fair, Ilse is a
-spoiler who steals, tramples and shoves, Joost relies on Sixth sense and sometimes steals, Noor has sharp eyes
-and slow legs, Fenna is a careful searcher, and Tijs is a fast raider who never starts hunts himself.
-Competitive AI players walk to the hunt area (finding their way over bridges) and start a hunt when it is free (after giving you a head start), and some raid other
-players' hunts, yours included, for a while before giving up.
+Everyone plays for themselves. Each AI player has its own build and personality: Bram is a keen all-rounder, Ilse
+is a fast runner who never starts hunts but loves to join them, Joost relies on Sixth sense, Noor has sharp eyes
+and slow legs, Fenna is a careful searcher, and Tijs is a careless sprinter who sometimes tramples flowers.
+AI players walk to the hunt area (finding their way over bridges), start a hunt when it is free (after giving
+you a head start), and usually join hunts that others start, yours included.
 
 The number of AI players is chosen on the start screen.
 
 ## Code layout
 
 - `src/sim/`: the game rules and AI, with no rendering, so they run headless in tests.
-  - `sim.ts`: players, movement, picking, shoving, trampling, and the arena game.
+  - `sim.ts`: players, movement, picking, trampling, and the arena game.
   - `ai.ts`: bot brains and the director that runs them.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
   - `world.ts`: the generated landscape (height map, streams, bridges, props) and picking hunt areas.

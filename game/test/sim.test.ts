@@ -4,10 +4,10 @@ import { dist, v } from '../src/sim/math';
 import { NavGrid } from '../src/sim/nav';
 import { populate } from '../src/sim/roster';
 import {
+  ABANDON_SECONDS,
   FLOWERS_PER_GAME,
   PICK_TIME,
   PRESTIGE_PER_FLOWER,
-  PRESTIGE_PER_STOLEN_FLOWER,
   Sim,
   emptyInput,
 } from '../src/sim/sim';
@@ -34,26 +34,26 @@ function setup() {
 }
 
 describe('arena rules', () => {
-  it('a player claims the orchard at the marker and flowers spawn', () => {
+  it('a player starts a hunt at the marker and flowers spawn', () => {
     const { sim, a } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.owner).toBe(a.id);
+    expect(sim.game?.startedBy).toBe(a.id);
     expect(sim.growingFlowers()).toHaveLength(FLOWERS_PER_GAME);
     expect(sim.growingFlowers().some((f) => f.hidden)).toBe(true);
   });
 
-  it('only one game runs at a time', () => {
+  it('only one hunt runs at a time', () => {
     const { sim, a, b } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
     b.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.owner).toBe(a.id);
+    expect(sim.game?.startedBy).toBe(a.id);
     expect(sim.canClaim(b)).toBe(false);
   });
 
-  it('the owner scores, interferers steal, and Prestige is paid at the end', () => {
+  it('everyone who picks a flower earns the same Prestige, starter or not', () => {
     const { sim, a, b } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
@@ -65,22 +65,27 @@ describe('arena rules', () => {
     b.input = { ...emptyInput(), interact: true };
     run(sim, PICK_TIME + 0.1);
     expect(f1.state).toBe('picked');
-    expect(f2.state).toBe('stolen');
-    expect(b.prestige).toBe(PRESTIGE_PER_STOLEN_FLOWER);
+    expect(f2.state).toBe('picked');
+    expect(f2.by).toBe(b.id);
+    expect(a.prestige).toBe(PRESTIGE_PER_FLOWER);
+    expect(b.prestige).toBe(PRESTIGE_PER_FLOWER);
     sim.endGame('time');
     expect(a.prestige).toBe(PRESTIGE_PER_FLOWER);
+    expect(sim.results[0].picks).toEqual({ [a.id]: 1, [b.id]: 1 });
     expect(sim.game).toBeNull();
   });
 
-  it('a game times out when the owner leaves the orchard', () => {
-    const { sim, a } = setup();
+  it('the hunt keeps going while anyone is in the area, even if the starter leaves', () => {
+    const { sim, a, b } = setup();
     a.input = { ...emptyInput(), interact: true };
     sim.step(DT);
     a.input = emptyInput();
     a.pos = v(sim.arena.center.x + 60, sim.arena.center.z);
-    run(sim, 16);
+    run(sim, ABANDON_SECONDS + 2);
+    expect(sim.game).not.toBeNull();
+    b.pos = v(sim.arena.center.x - 60, sim.arena.center.z);
+    run(sim, ABANDON_SECONDS + 1);
     expect(sim.results[0]?.reason).toBe('abandoned');
-    expect(a.prestige).toBe(0);
   });
 
   it('the next hunt happens somewhere else', () => {
@@ -92,22 +97,6 @@ describe('arena rules', () => {
     expect(sim.arena.id).toBe(first.id + 1);
     expect(dist(sim.arena.center, first.center)).toBeGreaterThan(30);
     expect(world.isWater(sim.arena.center)).toBe(false);
-  });
-
-  it('a shove interrupts picking and nobody gets hurt', () => {
-    const { sim, a, b } = setup();
-    a.input = { ...emptyInput(), interact: true };
-    sim.step(DT);
-    const f = sim.growingFlowers().find((x) => !x.hidden)!;
-    a.pos = { ...f.pos };
-    a.input = { ...emptyInput(), interact: true };
-    run(sim, PICK_TIME / 2);
-    b.pos = v(a.pos.x, a.pos.z - 1);
-    b.input = { ...emptyInput(), shove: true, face: 0 };
-    sim.step(DT);
-    expect(a.stagger).toBeGreaterThan(0);
-    expect(a.pickProgress).toBe(0);
-    expect(f.state).toBe('growing');
   });
 
   it('sprinting over an open flower tramples it', () => {
@@ -159,36 +148,37 @@ describe('landscape', () => {
 });
 
 describe('AI players', () => {
-  it('rival bots claim the orchard, find flowers and interfere without a human playing', () => {
+  it('bots start hunts, join each other and pick flowers without a human playing', () => {
     const sim = new Sim(world, 5);
     const ai = new AIDirector(sim, 11);
     const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
     human.pos = v(60, 60); // the human stays out of it
     run(sim, 400, () => ai.update(DT));
     const finished = sim.results.filter((r) => r.reason !== 'abandoned');
-    const picked = finished.reduce((n, r) => n + r.score, 0);
-    const interfered = sim.players.reduce((n, p) => n + p.stats.stolen + p.stats.trampled + p.stats.shoves, 0);
+    const picked = finished.reduce((n, r) => n + r.picked, 0);
     console.log(
-      sim.results.map((r) => `${sim.player(r.owner)!.name}: ${r.score} picked, ${r.stolen} stolen, ${r.trampled} trampled (${r.reason})`).join('\n'),
+      sim.results
+        .map((r) => `${r.picked} picked, ${r.trampled} trampled (${r.reason}): ` +
+          Object.entries(r.picks).map(([id, n]) => `${sim.player(Number(id))!.name} ${n}`).join(', '))
+        .join('\n'),
     );
     expect(finished.length).toBeGreaterThanOrEqual(2);
     expect(picked / finished.length).toBeGreaterThan(6);
-    expect(interfered).toBeGreaterThan(0);
+    // Hunts are shared: in some hunt more than one player picked.
+    expect(sim.results.some((r) => Object.keys(r.picks).length > 1)).toBe(true);
   });
 
-  it("AI players raid the human's hunt, and nobody else scores in it", () => {
+  it("bots join a hunt the human started and pick there too", () => {
     const sim = new Sim(world, 8);
     const ai = new AIDirector(sim, 12);
     const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
     human.pos = { ...sim.arena.center, z: sim.arena.center.z + 1 };
     human.input = { ...emptyInput(), interact: true };
     sim.step(DT);
-    expect(sim.game?.owner).toBe(human.id);
+    expect(sim.game?.startedBy).toBe(human.id);
     human.input = emptyInput();
-    human.pos = { ...sim.arena.center, x: sim.arena.center.x + 3 }; // stays inside so the game does not time out
     run(sim, 60, () => ai.update(DT));
     const bots = sim.players.filter((p) => !p.isHuman);
-    expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBe(0);
-    expect(bots.reduce((n, p) => n + p.stats.stolen + p.stats.trampled, 0)).toBeGreaterThan(0);
+    expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBeGreaterThan(0);
   });
 });

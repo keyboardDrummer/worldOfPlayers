@@ -23,7 +23,7 @@ describe('multiplayer snapshots', () => {
     // Through JSON, like the network.
     guest.apply(mirror, JSON.parse(JSON.stringify(makeSnapshot(host))));
     guest.smooth(mirror, 10);
-    expect(mirror.game?.owner).toBe(me.id);
+    expect(mirror.game?.startedBy).toBe(me.id);
     expect(mirror.arena).toEqual(host.arena);
     expect(mirror.players.map((p) => [p.id, p.name, p.prestige])).toEqual(host.players.map((p) => [p.id, p.name, p.prestige]));
     expect(mirror.players[1].pos.x).toBeCloseTo(host.players[1].pos.x, 3);

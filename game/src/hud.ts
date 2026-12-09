@@ -1,5 +1,5 @@
 import { angleDiff, dist, heading, sub } from './sim/math';
-import { CLAIM_RANGE, GameResult, Player, Sim } from './sim/sim';
+import { CLAIM_RANGE, GameResult, PRESTIGE_PER_FLOWER, Player, Sim } from './sim/sim';
 import { senseCooldown, staminaMax } from './sim/skills';
 import { WorldView, escapeHtml } from './render/view';
 
@@ -66,13 +66,13 @@ export class Hud {
     // Arena status.
     if (g) {
       const remaining = g.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
-      const owner = sim.player(g.owner)!;
-      const mine = g.owner === me.id;
+      const d = Math.round(dist(me.pos, sim.arena.center));
+      const inside = sim.isHunting(me);
       this.status.innerHTML =
-        `<span class="dot" style="background:${hex(owner.color)}"></span><b>${mine ? 'Your' : `${escapeHtml(owner.name)}'s`} flower hunt</b>` +
-        ` · ${fmt(g.timeLeft)} · picked <b>${g.score}</b> · left ${remaining}` +
-        (g.stolen || g.trampled ? ` · stolen ${g.stolen} · trampled ${g.trampled}` : '') +
-        (g.awayTime > 0 ? ` · <span class="warn">${mine ? 'you are' : `${escapeHtml(owner.name)} is`} outside the hunt area, times out in ${fmt(15 - g.awayTime)}</span>` : '');
+        `<b>Flower hunt</b> · ${fmt(g.timeLeft)} · ${remaining} flowers left` +
+        ` · you picked <b>${g.picks[me.id] ?? 0}</b>` +
+        (inside ? '' : ` · ${d} m away, follow the light beam`) +
+        (g.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - g.emptyTime)}</span>` : '');
     } else if (sim.time < sim.arenaFreeAt) {
       this.status.textContent = 'A new flower hunt is getting ready…';
     } else {
@@ -86,12 +86,10 @@ export class Hud {
     // Contextual prompt.
     let prompt = '';
     if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
-    else if (me.pickTarget !== null) prompt = g && g.owner !== me.id ? 'Stealing…' : 'Picking…';
+    else if (me.pickTarget !== null) prompt = 'Picking…';
     else if (sim.growingFlowers().some((f) => sim.canSee(me, f) && dist(f.pos, me.pos) <= 1.6))
-      prompt = g && g.owner !== me.id ? 'Hold <kbd>E</kbd> to steal this flower' : 'Hold <kbd>E</kbd> to pick';
+      prompt = 'Hold <kbd>E</kbd> to pick';
     else if (!g && dist(me.pos, sim.arena.center) < CLAIM_RANGE + 4) prompt = 'Walk up to the marker stone';
-    else if (g && g.owner !== me.id && sim.inArena(me.pos))
-      prompt = 'This is someone else\'s hunt. You can still steal, trample (sprint) or shove (<kbd>F</kbd>)';
     this.prompt.innerHTML = prompt;
     this.prompt.style.display = prompt ? 'block' : 'none';
 
@@ -118,10 +116,10 @@ export class Hud {
         )
         .join('');
 
-    // Result card for games the human was part of.
+    // Result card for hunts the player took part in.
     while (this.shownResults < sim.results.length) {
       const r = sim.results[this.shownResults++];
-      if (r.owner === me.id) this.showResult(r);
+      if (r.picks[me.id] !== undefined || sim.inArena(me.pos) || r.startedBy === me.id) this.showResult(r);
     }
 
     this.drawMinimap();
@@ -129,12 +127,22 @@ export class Hud {
 
   private showResult(r: GameResult) {
     const reason =
-      r.reason === 'abandoned' ? 'Timed out: you left the hunt area.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
+      r.reason === 'abandoned' ? 'Everyone left the area.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
+    const mine = r.picks[this.me.id] ?? 0;
+    const ranking = Object.entries(r.picks)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([id, n]) => {
+        const p = this.sim.player(Number(id));
+        return `<li>${escapeHtml(p ? p.name : 'Someone')}: ${n}</li>`;
+      })
+      .join('');
     this.result.innerHTML =
       `<h2>Flower hunt over</h2><p>${reason}</p>` +
-      `<p>You picked <b>${r.score}</b> flowers. Others stole ${r.stolen} and trampled ${r.trampled}.</p>` +
-      `<p class="big">+${r.prestige} Prestige</p>` +
-      '<p class="hint">The next hunt is somewhere else: follow the light beam. Start it yourself, or go and spoil someone else\'s.</p>';
+      `<p>You picked <b>${mine}</b> of the ${r.picked} flowers picked${r.trampled ? `, and ${r.trampled} were trampled` : ''}.</p>` +
+      `<p class="big">+${mine * PRESTIGE_PER_FLOWER} Prestige</p>` +
+      (ranking ? `<ol class="ranking">${ranking}</ol>` : '') +
+      '<p class="hint">The next hunt is somewhere else: follow the light beam.</p>';
     this.result.style.display = 'block';
     setTimeout(() => (this.result.style.display = 'none'), 7000);
   }
@@ -202,13 +210,13 @@ export class Hud {
 
     // The hunt area.
     const a = sim.arena;
-    const owner = sim.game ? sim.player(sim.game.owner) : undefined;
-    ctx.strokeStyle = owner ? hex(owner.color) : '#ffffff';
+    const hunting = sim.game !== null;
+    ctx.strokeStyle = hunting ? '#ff5fa2' : '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = owner ? hex(owner.color) : '#55cc55';
+    ctx.fillStyle = hunting ? '#ff5fa2' : '#55cc55';
     ctx.fillRect(tx(a.center.x) - 3, tz(a.center.z) - 3, 6, 6);
 
     for (const f of sim.growingFlowers()) {
@@ -244,7 +252,7 @@ export class Hud {
       ctx.save();
       ctx.translate(ex, ez);
       ctx.rotate(Math.atan2(dz, dx));
-      ctx.fillStyle = owner ? hex(owner.color) : '#55cc55';
+      ctx.fillStyle = hunting ? '#ff5fa2' : '#55cc55';
       ctx.strokeStyle = '#000';
       ctx.beginPath();
       ctx.moveTo(8, 0);

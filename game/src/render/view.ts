@@ -9,10 +9,41 @@ const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 interface PlayerView {
   root: THREE.Group;
   body: THREE.Group;
+  head: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
   label: HTMLDivElement;
   pickBar: HTMLDivElement;
   bob: number;
+  blink: number;
+  eyes: THREE.Mesh[];
 }
+
+const SKIN_TONES = [0xffdcc2, 0xf3c39b, 0xd99f74, 0xb57a52, 0x8a5a3c, 0xf7cfae];
+const HAIR_COLORS = [0x4a3020, 0x2b1d14, 0xc98b3c, 0xe8c66a, 0x9c4a2a, 0x3a3a46, 0xd96a5a];
+
+/** Shared geometry for the round, chunky characters. */
+const CHAR_GEO = {
+  head: new THREE.SphereGeometry(0.4, 20, 16),
+  hair: new THREE.SphereGeometry(0.42, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.42),
+  tuft: new THREE.SphereGeometry(0.13, 10, 8),
+  eye: new THREE.SphereGeometry(0.055, 10, 8),
+  shine: new THREE.SphereGeometry(0.018, 6, 4),
+  cheek: new THREE.CircleGeometry(0.075, 14),
+  smile: new THREE.TorusGeometry(0.07, 0.016, 6, 14, Math.PI),
+  body: new THREE.CapsuleGeometry(0.27, 0.22, 6, 14),
+  limb: new THREE.CapsuleGeometry(0.085, 0.2, 4, 8),
+  hand: new THREE.SphereGeometry(0.09, 10, 8),
+  shoe: new THREE.SphereGeometry(0.11, 10, 8),
+  stem: new THREE.CylinderGeometry(0.012, 0.016, 0.16, 5),
+  leaf: new THREE.SphereGeometry(0.06, 8, 6),
+};
+const EYE_MAT = new THREE.MeshBasicMaterial({ color: 0x2a1d1a });
+const SHINE_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const CHEEK_MAT = new THREE.MeshBasicMaterial({ color: 0xff8fa3, transparent: true, opacity: 0.55, depthWrite: false });
+const LEAF_MAT = new THREE.MeshLambertMaterial({ color: 0x5fbf4a });
 
 interface FlowerView {
   root: THREE.Group;
@@ -351,17 +382,88 @@ export class WorldView {
     if (pv) return pv;
     const root = new THREE.Group();
     const body = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.33, 0.75, 4, 10), lambert(p.color));
-    torso.position.y = 0.72;
-    torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), lambert(0xf1c9a5));
-    head.position.y = 1.5;
-    head.castShadow = true;
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.14), lambert(0xd9a888));
-    nose.position.set(0, 1.5, 0.25);
-    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.3, 10), lambert(p.color));
-    hat.position.y = 1.78;
-    body.add(torso, head, nose, hat);
+    const rng = new Rng(p.id * 7919 + 13);
+    const skin = lambert(SKIN_TONES[p.id % SKIN_TONES.length]);
+    const hairMat = lambert(HAIR_COLORS[Math.floor(rng.next() * HAIR_COLORS.length)]);
+    const shirt = lambert(p.color);
+    const pants = lambert(new THREE.Color(p.color).multiplyScalar(0.55).getHex());
+    const shoeMat = lambert(0x5a4636);
+    const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, shadow = true) => {
+      const o = new THREE.Mesh(g, m);
+      o.position.set(x, y, z);
+      o.castShadow = shadow;
+      return o;
+    };
+
+    // Stubby legs, pivoting at the hips.
+    const leg = (side: number) => {
+      const g = new THREE.Group();
+      g.position.set(0.12 * side, 0.36, 0);
+      g.add(mesh(CHAR_GEO.limb, pants, 0, -0.16, 0));
+      const shoe = mesh(CHAR_GEO.shoe, shoeMat, 0, -0.3, 0.04);
+      shoe.scale.set(1, 0.7, 1.35);
+      g.add(shoe);
+      return g;
+    };
+    const legL = leg(1);
+    const legR = leg(-1);
+
+    // A small round body.
+    const torso = mesh(CHAR_GEO.body, shirt, 0, 0.62, 0);
+    torso.scale.set(1, 1, 0.85);
+
+    // Stubby arms, pivoting at the shoulders.
+    const arm = (side: number) => {
+      const g = new THREE.Group();
+      g.position.set(0.31 * side, 0.78, 0);
+      g.rotation.z = 0.35 * side;
+      g.add(mesh(CHAR_GEO.limb, shirt, 0, -0.13, 0));
+      g.add(mesh(CHAR_GEO.hand, skin, 0, -0.28, 0));
+      return g;
+    };
+    const armL = arm(1);
+    const armR = arm(-1);
+
+    // The big round head with a face on the +z side.
+    const head = new THREE.Group();
+    head.position.y = 1.28;
+    head.add(mesh(CHAR_GEO.head, skin));
+    const hair = mesh(CHAR_GEO.hair, hairMat, 0, 0.03, -0.02);
+    hair.rotation.x = -0.35;
+    head.add(hair);
+    const tuftCount = 2 + Math.floor(rng.next() * 3);
+    for (let i = 0; i < tuftCount; i++) {
+      const a = -0.6 + (1.2 * i) / Math.max(1, tuftCount - 1);
+      head.add(mesh(CHAR_GEO.tuft, hairMat, Math.sin(a) * 0.24, 0.26, 0.2 + Math.cos(a) * 0.02, false));
+    }
+    const eyes: THREE.Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const eye = mesh(CHAR_GEO.eye, EYE_MAT, 0.13 * side, 0.0, 0.37, false);
+      eye.scale.set(0.85, 1.2, 0.6);
+      eyes.push(eye);
+      head.add(eye);
+      head.add(mesh(CHAR_GEO.shine, SHINE_MAT, 0.13 * side + 0.02, 0.03, 0.405, false));
+      const cheek = mesh(CHAR_GEO.cheek, CHEEK_MAT, 0.23 * side, -0.1, 0.32, false);
+      cheek.lookAt(cheek.position.clone().multiplyScalar(2));
+      head.add(cheek);
+    }
+    const smile = mesh(CHAR_GEO.smile, EYE_MAT, 0, -0.1, 0.385, false);
+    smile.rotation.z = Math.PI;
+    head.add(smile);
+    // A little sprout on top, because these are flower hunters.
+    const sprout = new THREE.Group();
+    sprout.position.set(0, 0.4, -0.04);
+    sprout.rotation.z = (rng.next() - 0.5) * 0.6;
+    sprout.add(mesh(CHAR_GEO.stem, LEAF_MAT, 0, 0.08, 0, false));
+    for (const side of [-1, 1]) {
+      const leaf = mesh(CHAR_GEO.leaf, LEAF_MAT, 0.06 * side, 0.16, 0, false);
+      leaf.scale.set(1.3, 0.45, 0.8);
+      leaf.rotation.z = 0.5 * side;
+      sprout.add(leaf);
+    }
+    head.add(sprout);
+
+    body.add(legL, legR, torso, armL, armR, head);
     root.add(body);
 
     const label = document.createElement('div');
@@ -373,10 +475,10 @@ export class WorldView {
     wrap.className = 'label-wrap';
     wrap.append(label, pickBar);
     const obj = new CSS2DObject(wrap);
-    obj.position.y = 2.25;
+    obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, label, pickBar, bob: 0 };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -446,15 +548,29 @@ export class WorldView {
       pv.root.position.set(p.pos.x, w.groundAt(p.pos), p.pos.z);
       pv.root.rotation.y = p.facing;
       const speed = Math.hypot(p.vel.x, p.vel.z);
-      pv.bob += dt * speed * 2.2;
+      pv.bob += dt * (speed * 2.6 + 0.8);
       const picking = p.pickTarget !== null;
-      pv.body.position.y = picking ? -0.35 : Math.abs(Math.sin(pv.bob)) * Math.min(0.12, speed * 0.02);
-      pv.body.rotation.x = p.stagger > 0 ? -0.5 * (p.stagger / 0.9) : picking ? 0.35 : p.sprinting ? 0.18 : 0;
-      const owner = sim.isOwner(p);
+      const moving = Math.min(1, speed / 3);
+      const swing = Math.sin(pv.bob * 1.6) * (p.sprinting ? 1.0 : 0.7) * moving;
+      const idle = Math.sin(time * 2.2 + p.id) * 0.03;
+      pv.body.position.y = picking ? -0.25 : Math.abs(Math.sin(pv.bob * 1.6)) * 0.1 * moving + idle * 0.5;
+      pv.body.rotation.x = picking ? 0.45 : p.sprinting ? 0.22 : 0;
+      pv.legL.rotation.x = picking ? -0.9 : swing;
+      pv.legR.rotation.x = picking ? -0.9 : -swing;
+      pv.armL.rotation.x = picking ? -1.2 + Math.sin(time * 14) * 0.2 : -swing * 0.9;
+      pv.armR.rotation.x = picking ? -1.2 - Math.sin(time * 14) * 0.2 : swing * 0.9;
+      pv.head.rotation.z = Math.sin(pv.bob * 0.8) * 0.06 * moving + idle;
+      pv.head.rotation.x = picking ? 0.3 : 0;
+      // Blink now and then.
+      pv.blink -= dt;
+      const closed = pv.blink < 0.12;
+      if (pv.blink < 0) pv.blink = 2 + Math.random() * 4;
+      for (const e of pv.eyes) e.scale.y = closed ? 0.15 : 1.2;
+      const hunting = sim.isHunting(p);
       pv.label.innerHTML =
         `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
         ` <span class="prestige">★ ${p.prestige}</span>` +
-        (owner ? ' <span class="tag">hunting</span>' : '');
+        (hunting ? ' <span class="tag">hunting</span>' : '');
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
     }
@@ -504,11 +620,10 @@ export class WorldView {
       this.senseBeam.visible = false;
     }
 
-    // The hunt area: boundary ring and marker. Green when free, the owner's color when claimed.
+    // The hunt area: boundary ring and marker. Green when free, pink while a hunt runs, grey while resting.
     this.updateBoundary(sim.arena);
     let color = 0x55cc55;
-    const owner = sim.game ? sim.player(sim.game.owner) : undefined;
-    if (owner) color = owner.color;
+    if (sim.game) color = 0xff5fa2;
     else if (sim.time < sim.arenaFreeAt) color = 0x999999;
     for (const m of [this.markerRing, this.markerFlag, this.beacon, this.boundary!]) {
       (m.material as THREE.MeshBasicMaterial).color.setHex(color);

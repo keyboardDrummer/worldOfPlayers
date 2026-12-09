@@ -30,10 +30,9 @@ export class HumanInput {
       }
     });
     let dragging = false;
-    canvas.addEventListener('mousedown', (e) => {
+    canvas.addEventListener('mousedown', () => {
       if (!this.enabled) return;
-      if (document.pointerLockElement === canvas && e.button === 0) this.pressed.add('Shove');
-      else dragging = true;
+      if (document.pointerLockElement !== canvas) dragging = true;
     });
     window.addEventListener('mouseup', () => (dragging = false));
     document.addEventListener('mousemove', (e) => {
@@ -83,7 +82,6 @@ export class HumanInput {
       sprint: k('ShiftLeft') || k('ShiftRight'),
       interact: k('KeyE') || k('Space'),
       sense: this.consume('KeyQ'),
-      shove: this.consume('KeyF') || this.consume('Shove'),
     };
   }
 }

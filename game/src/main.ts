@@ -128,7 +128,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     run(sim, me, (input, step) => {
       const i = input.read(step);
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense, shove: pending.shove || i.shove } : i;
+      pending = pending ? { ...i, sense: pending.sense || i.sense } : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);
@@ -205,28 +205,29 @@ function run(
 
   // Sound effects for what happens to or by the player, and the music's mood.
   let heardSeq = 0;
+  const near = (id: number) => {
+    const p = sim.player(id);
+    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < 12;
+  };
   let lastSenseUntil = -1;
   const sounds = () => {
     for (const e of sim.events) {
       if (e.seq <= heardSeq) continue;
       heardSeq = e.seq;
-      const [actor, other] = e.involves;
+      const [actor] = e.involves;
       const byMe = actor === me.id;
-      const toMe = other === me.id;
       const sfx: Sfx | null =
         e.type === 'claim' ? 'claim'
-        : e.type === 'end' ? (byMe ? 'end' : null)
+        : e.type === 'end' ? (sim.inArena(me.pos) || e.involves.includes(me.id) ? 'end' : null)
         : e.type === 'pick' ? (byMe ? 'pick' : null)
-        : e.type === 'steal' ? (byMe ? 'steal' : toMe ? 'stolen' : null)
-        : e.type === 'trample' ? (byMe || toMe ? 'trample' : null)
-        : e.type === 'shove' ? (byMe ? 'shove' : toMe ? 'shoved' : null)
+        : e.type === 'trample' ? (byMe || near(actor) ? 'trample' : null)
         : null;
       if (sfx) music.play(sfx);
     }
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
     const g = sim.game;
-    music.mood = !g ? 'calm' : g.owner === me.id && g.timeLeft < 15 ? 'urgent' : 'hunt';
+    music.mood = !g ? 'calm' : sim.isHunting(me) && g.timeLeft < 15 ? 'urgent' : 'hunt';
     $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
   };
 

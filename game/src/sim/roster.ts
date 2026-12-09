@@ -12,51 +12,51 @@ export interface BotProfile {
 }
 
 /**
- * AI players. It is free for all: each plays for themselves, runs their own hunts
- * when the hunt area is free, and may raid anyone else's hunt, yours included.
+ * AI players. Everyone plays for themselves: some start hunts when the area is
+ * free, and they join hunts others started, yours included.
  */
 export const AI_PLAYERS: BotProfile[] = [
   {
     name: 'Bram',
     color: 0x3f7fd9,
     skills: { sight: 5, sixthSense: 2, running: 5 },
-    personality: { competitive: true, aggression: 0.15 },
-    blurb: 'a fair player who mostly minds his own hunts',
+    personality: { startsHunts: true, joinChance: 0.8 },
+    blurb: 'a steady all-rounder',
   },
   {
     name: 'Ilse',
     color: 0xd9433f,
     skills: { sight: 2, sixthSense: 2, running: 8 },
-    personality: { competitive: false, aggression: 0.9 },
-    blurb: 'a spoiler: steals, tramples and shoves',
+    personality: { startsHunts: false, joinChance: 0.9 },
+    blurb: 'very fast, joins almost every hunt',
   },
   {
     name: 'Joost',
     color: 0x9b59b6,
     skills: { sight: 3, sixthSense: 7, running: 2 },
-    personality: { competitive: true, aggression: 0.5 },
-    blurb: 'a sixth-sense specialist who sometimes steals',
+    personality: { startsHunts: true, joinChance: 0.6 },
+    blurb: 'a sixth-sense specialist',
   },
   {
     name: 'Noor',
     color: 0xe68a00,
     skills: { sight: 7, sixthSense: 3, running: 2 },
-    personality: { competitive: true, aggression: 0.35 },
+    personality: { startsHunts: true, joinChance: 0.7 },
     blurb: 'sharp eyes, slow legs',
   },
   {
     name: 'Fenna',
     color: 0x2bb673,
     skills: { sight: 5, sixthSense: 5, running: 2 },
-    personality: { competitive: true, aggression: 0.25 },
+    personality: { startsHunts: true, joinChance: 0.5 },
     blurb: 'a careful searcher',
   },
   {
     name: 'Tijs',
     color: 0x1fa5a5,
     skills: { sight: 3, sixthSense: 2, running: 7 },
-    personality: { competitive: false, aggression: 0.6 },
-    blurb: 'a fast raider who never starts hunts himself',
+    personality: { startsHunts: false, joinChance: 0.8, careless: true },
+    blurb: 'fast and careless: he sprints over flowers',
   },
 ];
 
