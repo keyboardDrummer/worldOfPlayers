@@ -89,7 +89,7 @@ export class BotBrain {
     this.lastPos = { ...player.pos };
     // Give the human a head start before any bot starts a hunt or takes a quest.
     this.restUntil = rng.range(12, 25);
-    this.questTimer = rng.range(20, 40);
+    this.questTimer = rng.range(8, 20);
   }
 
   update(dt: number) {
@@ -210,13 +210,14 @@ export class BotBrain {
     const p = this.player;
     if (p.ghost || p.quest || this.totemGoal !== null) return;
     // Busy picking flowers: less likely to leave.
-    const busy = this.mode === 'hunt' && this.known.size > 0 ? 0.3 : 1;
+    const busy = this.mode === 'hunt' && this.known.size > 0 ? 0.5 : 1;
     for (const t of sim.totems) {
-      if (t.kind === 'revive' || t.readyAt > sim.time || dist(p.pos, t.pos) > 90) continue;
+      if (t.kind === 'revive' || t.readyAt > sim.time) continue;
+      const far = dist(p.pos, t.pos) > 140 ? 0.4 : 1;
       let keen = (t.kind === 'devil' ? this.personality.devil : this.personality.angel) ?? 0;
       // Angels are wanted while someone is out there with a weapon.
       if (t.kind === 'angel' && sim.players.some((q) => q.item === 'sword' || q.item === 'bow')) keen = Math.min(1, keen * 3);
-      if (this.rng.next() < keen * 0.35 * busy) {
+      if (this.rng.next() < keen * 0.7 * busy * far) {
         this.totemGoal = t.id;
         return;
       }

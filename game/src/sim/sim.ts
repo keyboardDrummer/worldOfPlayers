@@ -58,6 +58,8 @@ export const REVIVE_TOTEM_RESPAWN = 6;
 export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 1, angel: 1, revive: 3 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
+/** Angels move faster, so they can catch up with the armed. */
+export const ANGEL_SPEED_BOOST = 1.3;
 
 /** A sword swing is telegraphed: the blade is raised this long before it strikes. */
 export const SWORD_WINDUP = 0.4;
@@ -486,6 +488,7 @@ export class Sim {
     // Picking means crouching: slow walk only. Swinging, drawing and blocking slow you too.
     const picking = p.pickTarget !== null;
     let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
+    if (p.item === 'shield') speed *= ANGEL_SPEED_BOOST;
     if (p.action) speed *= p.action.kind === 'block' ? 0.4 : 0.5;
     if (p.ghost) speed = WALK_SPEED * 1.15;
     if (moving && !p.ghost) {
