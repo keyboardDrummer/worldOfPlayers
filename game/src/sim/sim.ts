@@ -57,7 +57,7 @@ export const QUEST_TOTEM_RESPAWN = 15;
 /** A revival totem disappears when used and appears somewhere else after this long. */
 export const REVIVE_TOTEM_RESPAWN = 3;
 /** Devils outnumber angels: fights should be common. */
-export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 6, angel: 3, revive: 4 };
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 4, angel: 2, revive: 4 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
 /** Ghosts float quickly, so the walk to a revival totem does not take ages. */
@@ -1030,7 +1030,7 @@ export class Sim {
 
   /** A site for a hunt spot that keeps its distance from the other spots. */
   private findHuntSite(near: Vec2, minDist: number, maxDist: number, self?: HuntSpot): Arena | null {
-    for (let attempt = 0; attempt < 30; attempt++) {
+    for (let attempt = 0; attempt < 200; attempt++) {
       const a = this.world.findArenaSite(this.rng, near, minDist, maxDist, this.nextArenaId);
       if (!a) return null;
       if (this.hunts.some((h) => h !== self && dist(h.arena.center, a.center) < h.arena.radius + a.radius + 15)) continue;

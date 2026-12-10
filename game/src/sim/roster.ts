@@ -1,6 +1,6 @@
 import { AIDirector, Personality } from './ai';
 import { Rng, v } from './math';
-import { Player, Sim } from './sim';
+import { HUNT_SPOTS, Player, Sim, TOTEM_COUNTS } from './sim';
 import { Skills } from './skills';
 
 export interface BotProfile {
@@ -115,11 +115,11 @@ export function botProfiles(n: number): BotProfile[] {
 
 /** Bigger crowds get more hunt spots and totems, so there is room for everyone. */
 export function worldOptionsFor(bots: number) {
-  // Flower spots, devil totems and angel totems come in a 4 : 2 : 1 ratio.
-  const unit = 3 + Math.floor(bots / 20);
+  // Flower spots, devil totems and angel totems come in a 6 : 2 : 1 ratio.
+  // About a dozen flower spots is all the map holds, whatever the crowd.
   return {
-    huntSpots: 4 * unit,
-    totems: { devil: 2 * unit, angel: unit, revive: 4 + Math.floor(bots / 8) },
+    huntSpots: HUNT_SPOTS,
+    totems: { ...TOTEM_COUNTS, revive: 4 + Math.floor(bots / 8) },
   };
 }
 
