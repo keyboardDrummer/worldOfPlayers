@@ -152,7 +152,14 @@ describe('several hunt spots', () => {
 /** Two players face to face on open land, with the totems moved next to them. */
 function duel(seed = 4) {
   const sim = new Sim(world, seed);
-  const spot = sim.findTotemSpot(world.spawnPoint);
+  // Open land that stays level for a bow shot straight ahead (+z).
+  let spot = sim.findTotemSpot(world.spawnPoint);
+  for (let i = 0; i < 50; i++) {
+    const h = world.groundAt(spot);
+    const level = [3, 6, 9, 12, 15].every((d) => Math.abs(world.groundAt(v(spot.x, spot.z + d)) - h) < 0.6);
+    if (level) break;
+    spot = sim.findTotemSpot(world.spawnPoint);
+  }
   const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: spot });
   const b = sim.addPlayer({ name: 'B', color: 0, skills: build, pos: v(spot.x, spot.z + 1.8) });
   a.facing = 0; // toward +z, at B
