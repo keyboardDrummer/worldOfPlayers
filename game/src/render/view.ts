@@ -22,6 +22,9 @@ interface PlayerView {
   sword: THREE.Object3D;
   bow: THREE.Object3D;
   shield: THREE.Object3D;
+  /** Little devil horns or an angel halo, worn during a quest. */
+  horns: THREE.Object3D;
+  halo: THREE.Object3D;
   ghost: boolean;
   /** Time left on the follow-through after a sword strike. */
   follow: number;
@@ -54,6 +57,13 @@ interface TotemView {
   beacon: THREE.Mesh;
   kind: TotemKind;
 }
+
+const QUEST_LOOK = {
+  horn: new THREE.ConeGeometry(0.075, 0.28, 8),
+  hornMat: new THREE.MeshLambertMaterial({ color: 0xd8262a, emissive: 0x5a0808 }),
+  halo: new THREE.TorusGeometry(0.24, 0.035, 8, 24),
+  haloMat: new THREE.MeshBasicMaterial({ color: 0xffd54a }),
+};
 
 const TOTEM_LOOK: Record<TotemKind, { stone: number; glow: number; label: string }> = {
   devil: { stone: 0x7a2a2a, glow: 0xff3b30, label: 'Devil totem' },
@@ -618,6 +628,17 @@ export class WorldView {
       sprout.add(leaf);
     }
     head.add(sprout);
+    // Quest looks: small red horns for the devil's hunters, a golden halo for the angel's.
+    const horns = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const horn = mesh(QUEST_LOOK.horn, QUEST_LOOK.hornMat, 0.24 * side, 0.34, 0.04, false);
+      horn.rotation.z = -0.45 * side;
+      horns.add(horn);
+    }
+    const halo = mesh(QUEST_LOOK.halo, QUEST_LOOK.haloMat, 0, 0.62, 0, false);
+    halo.rotation.x = Math.PI / 2;
+    horns.visible = halo.visible = false;
+    head.add(horns, halo);
 
     // Quest gear, shown only while held. The right hand holds a sword or a bow, the left a shield.
     const sword = new THREE.Group();
@@ -675,7 +696,7 @@ export class WorldView {
     obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -786,20 +807,9 @@ export class WorldView {
       const closed = pv.blink < 0.12;
       if (pv.blink < 0) pv.blink = 2 + Math.random() * 4;
       for (const e of pv.eyes) e.scale.y = closed ? 0.15 : 1.2;
-      const hunting = sim.isHunting(p);
-      const tag = p.ghost
-        ? ' <span class="tag ghost">ghost</span>'
-        : p.quest?.kind === 'devil'
-          ? ' <span class="tag devil">devil</span>'
-          : p.quest?.kind === 'angel'
-            ? ' <span class="tag angel">angel</span>'
-            : hunting
-              ? ' <span class="tag">gathering</span>'
-              : '';
       const html =
         `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
-        ` <span class="prestige">★ ${p.prestige}</span>` +
-        tag;
+        ` <span class="prestige">★ ${p.prestige}</span>`;
       if (pv.labelHtml !== html) pv.label.innerHTML = pv.labelHtml = html;
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
@@ -984,6 +994,8 @@ export class WorldView {
   /** Arms and gear for swinging, drawing and blocking. */
   private poseGear(p: Player, pv: PlayerView, dt: number) {
     const sim = this.sim;
+    pv.horns.visible = !p.ghost && p.quest?.kind === 'devil';
+    pv.halo.visible = !p.ghost && p.quest?.kind === 'angel';
     pv.sword.visible = p.item === 'sword';
     pv.bow.visible = p.item === 'bow';
     pv.shield.visible = p.item === 'shield';

@@ -50,14 +50,18 @@ export interface Personality {
 }
 
 /** Where a bot is headed for Prestige. */
-type Goal = { kind: 'hunt'; spot: HuntSpot } | { kind: 'totem'; totem: Totem };
+/** A hunt goal remembers which game it was for (null: the spot was free), so it ends with that game. */
+type Goal = { kind: 'hunt'; spot: HuntSpot; gameId: number | null } | { kind: 'totem'; totem: Totem };
 
 type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
 /** How often a bot reconsiders where to go. */
-const GOAL_INTERVAL = 1.5;
+/** A bot keeps its goal until it is gone or done; this is only a safety net against getting stuck on one. */
+const GOAL_MAX_HOLD = 60;
+/** How much a bot's taste varies from one choice to the next (costs are scaled by e^±this). */
+const GOAL_WHIM = 0.6;
 
 export class BotBrain {
   mode: Mode = 'claim';
@@ -74,6 +78,7 @@ export class BotBrain {
   private sprintUntil = 0;
   /** The revival totem a ghost is walking to. */
   reviveTarget: number | null = null;
+  private revivePos: Vec2 | null = null;
   /** How many others are at or headed for a place (set by the director). */
   crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
@@ -102,7 +107,7 @@ export class BotBrain {
     this.lastPos = { ...player.pos };
     // Spread the thinking over time, so a hundred bots do not all plan in the same frame.
     this.thinkTimer = rng.range(0, THINK_INTERVAL);
-    this.goalTimer = rng.range(0, GOAL_INTERVAL);
+    this.goalTimer = 0;
   }
 
   update(dt: number) {
@@ -146,11 +151,14 @@ export class BotBrain {
 
   private chooseMode(): Mode {
     const p = this.player;
-    if (p.ghost) return 'ghost';
+    if (p.ghost) {
+      this.goal = null; // after reviving, choose afresh from where the revival happened
+      return 'ghost';
+    }
     if (p.item === 'sword' || p.item === 'bow') return 'devil';
     if (p.item === 'shield') return 'angel';
     if (this.goalTimer <= 0 || !this.goalValid()) {
-      this.goalTimer = GOAL_INTERVAL;
+      this.goalTimer = GOAL_MAX_HOLD;
       this.goal = this.chooseGoal(true);
     }
     const g = this.goal;
@@ -166,12 +174,21 @@ export class BotBrain {
     const g = this.goal;
     if (!g) return false;
     if (g.kind === 'totem') return g.totem.readyAt <= this.sim.time && !this.player.quest;
-    return this.sim.hunts.includes(g.spot);
+    if (!this.sim.hunts.includes(g.spot)) return false;
+    const game = g.spot.game;
+    if (g.gameId === null) {
+      // Heading for a free spot: if a hunt starts there (by us or anyone), the goal becomes that hunt.
+      if (game) g.gameId = game.id;
+      return true;
+    }
+    // Heading for a running hunt: the goal lasts until that hunt is over or picked clean.
+    if (game?.id !== g.gameId) return false;
+    return game.flowerIds.some((id) => this.sim.flower(id)?.state === 'growing');
   }
 
   /**
    * The closest way to earn Prestige, with the bot's favourite counting as closer.
-   * The current goal gets a bonus so bots do not dither between two options.
+   * Each choice is a little whimsical, so bots do not all flock to the same place.
    */
   private chooseGoal(withTotems: boolean): Goal | null {
     const sim = this.sim;
@@ -190,10 +207,11 @@ export class BotBrain {
       } else if (sim.time < h.freeAt) cost *= 1.2; // free again in a moment
       // Prefer quiet places: every other player there or on the way makes it less attractive.
       cost *= 1 + 0.3 * this.crowd(`h${a.id}`, this);
+      cost *= this.whim();
       if (cur?.kind === 'hunt' && cur.spot === h) cost *= h.game && sim.isHunting(p) ? 0.4 : 0.8;
       if (cost < bestCost) {
         bestCost = cost;
-        best = { kind: 'hunt', spot: h };
+        best = { kind: 'hunt', spot: h, gameId: h.game?.id ?? null };
       }
     }
     if (withTotems && !p.quest) {
@@ -205,6 +223,7 @@ export class BotBrain {
         let cost = (dist(p.pos, t.pos) + 5) / k;
         // Only one player gets a totem's quest: others racing for it make it a long shot.
         cost *= 1 + this.crowd(`t${t.id}`, this);
+        cost *= this.whim();
         if (cur?.kind === 'totem' && cur.totem === t) cost *= 0.8;
         if (cost < bestCost) {
           bestCost = cost;
@@ -213,6 +232,10 @@ export class BotBrain {
       }
     }
     return best;
+  }
+
+  private whim() {
+    return Math.exp(this.rng.range(-GOAL_WHIM, GOAL_WHIM));
   }
 
   private setSpot(h: HuntSpot) {
@@ -239,9 +262,10 @@ export class BotBrain {
 
   /** With nobody to fight right now, a quest holder gathers flowers at the best hunt spot. */
   private gather(input: PlayerInput) {
-    const g = this.chooseGoal(false);
+    // Keep the hunt we were heading for while it lasts; otherwise choose one.
+    if (this.goal?.kind !== 'hunt' || !this.goalValid()) this.goal = this.chooseGoal(false);
+    const g = this.goal;
     if (g?.kind !== 'hunt') return;
-    this.goal = g;
     this.setSpot(g.spot);
     if (g.spot.game) this.hunt(input);
     else this.claim(input);
@@ -261,23 +285,34 @@ export class BotBrain {
   private revive(input: PlayerInput) {
     const sim = this.sim;
     const p = this.player;
-    // The nearest revival totem; if none is there right now, wait where one will be.
-    // Each totem revives one ghost and then moves, so avoid one other ghosts are racing for.
-    let best: Totem | undefined;
-    let bestD = Infinity;
-    for (const t of sim.totems) {
-      if (t.kind !== 'revive') continue;
-      const d = dist(p.pos, t.pos) + (t.readyAt > sim.time ? 40 : 0) + 35 * this.crowd(`r${t.id}`, this);
-      if (d < bestD) {
-        bestD = d;
-        best = t;
-      }
+    // Pick one revival totem, the nearer the likelier, and keep going there until it moves away.
+    let t = this.reviveTarget !== null ? sim.totems.find((x) => x.id === this.reviveTarget) : undefined;
+    if (!t || !this.revivePos || dist(t.pos, this.revivePos) > 0.5) {
+      t = this.pickReviveTotem();
+      if (!t) return;
+      this.reviveTarget = t.id;
+      this.revivePos = { ...t.pos };
     }
-    if (!best) return;
-    this.reviveTarget = best.id;
-    const d = dist(p.pos, best.pos);
-    if (d > TOTEM_RANGE - 0.5) this.moveTo(input, best.pos, false);
+    const d = dist(p.pos, t.pos);
+    if (d > TOTEM_RANGE - 0.5) this.moveTo(input, t.pos, false);
     else input.interact = true;
+  }
+
+  /** A random revival totem, weighted by 1 / distance² (and less if other ghosts already head there). */
+  private pickReviveTotem(): Totem | undefined {
+    const sim = this.sim;
+    const p = this.player;
+    const options = sim.totems.filter((t) => t.kind === 'revive');
+    const weights = options.map((t) => {
+      const d = Math.max(10, dist(p.pos, t.pos));
+      return 1 / (d * d) / (1 + this.crowd(`r${t.id}`, this));
+    });
+    let r = this.rng.next() * weights.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < options.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return options[i];
+    }
+    return options[options.length - 1];
   }
 
   private pickVictim(): Player | undefined {

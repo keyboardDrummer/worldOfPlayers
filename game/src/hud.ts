@@ -24,6 +24,8 @@ export class Hud {
   private board = $('board');
   private result = $('result');
   private minimap = $<HTMLCanvasElement>('minimap');
+  private bigMap = $<HTMLCanvasElement>('bigmap');
+  private bigMapOpen = false;
   private lastEventSeq = 0;
   private shownResults = 0;
   private slowTimer = 0;
@@ -38,7 +40,15 @@ export class Hud {
     $('hud').style.display = 'block';
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyX' && !(e.target instanceof HTMLInputElement)) this.closeResult();
+      if (e.code === 'Tab') {
+        e.preventDefault(); // hold Tab for the whole map; the browser would move focus
+        this.setBigMap(true);
+      }
     });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Tab') this.setBigMap(false);
+    });
+    window.addEventListener('blur', () => this.setBigMap(false));
   }
 
   update(dt: number) {
@@ -167,6 +177,22 @@ export class Hud {
     }
 
     this.drawMinimap();
+    if (this.bigMapOpen) this.drawBigMap();
+  }
+
+  private setBigMap(open: boolean) {
+    if (open === this.bigMapOpen) return;
+    this.bigMapOpen = open;
+    $('bigmap-wrap').style.display = open ? 'flex' : 'none';
+    if (open) this.drawBigMap();
+  }
+
+  /** The whole map, north up, sized to fill the screen. */
+  private drawBigMap() {
+    const c = this.bigMap;
+    const size = Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.9 * Math.min(2, window.devicePixelRatio || 1));
+    if (c.width !== size) c.width = c.height = size;
+    this.drawMap(c, 0, 0, this.sim.world.halfSize, 1.8 * (size / 900));
   }
 
   private where(c: Vec2) {
@@ -258,16 +284,24 @@ export class Hud {
 
   /** A map of the area around you, north up, with the hunt area and everyone on it. */
   private drawMinimap() {
-    const c = this.minimap;
+    const me = this.me;
+    const range = 70; // meters from the center of the map to its edge
+    this.drawMap(this.minimap, me.pos.x, me.pos.z, range, 1);
+    const ctx = this.minimap.getContext('2d')!;
+    const size = this.minimap.width;
+    const cx = me.pos.x;
+    const cz = me.pos.z;
+    this.drawGoalPointer(ctx, size, cx, cz, range);
+  }
+
+  /** Terrain, hunt spots, totems, flowers you can see and players, around (cx, cz). Marks are scaled by k. */
+  private drawMap(c: HTMLCanvasElement, cx: number, cz: number, range: number, k: number) {
     const ctx = c.getContext('2d')!;
     const sim = this.sim;
     const w = sim.world;
     const me = this.me;
     const size = c.width;
-    const range = 70; // meters from the center of the map to its edge
     const s = size / (range * 2);
-    const cx = me.pos.x;
-    const cz = me.pos.z;
     const tx = (x: number) => size / 2 + (x - cx) * s;
     const tz = (z: number) => size / 2 + (z - cz) * s;
     ctx.clearRect(0, 0, size, size);
@@ -280,24 +314,24 @@ export class Hud {
       const a = h.arena;
       const col = h.game ? '#ff5fa2' : sim.time < h.freeAt ? '#bbbbbb' : '#55cc55';
       ctx.strokeStyle = h.game ? '#ff5fa2' : '#ffffff';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2 * k;
       ctx.beginPath();
       ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = col;
-      ctx.fillRect(tx(a.center.x) - 3, tz(a.center.z) - 3, 6, 6);
+      ctx.fillRect(tx(a.center.x) - 3 * k, tz(a.center.z) - 3 * k, 6 * k, 6 * k);
     }
     // Totems as small diamonds.
     for (const t of sim.totems) {
       if (t.readyAt > sim.time) continue;
       ctx.fillStyle = TOTEM_COLORS[t.kind];
       ctx.strokeStyle = '#000';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = k;
       ctx.beginPath();
-      ctx.moveTo(tx(t.pos.x), tz(t.pos.z) - 5);
-      ctx.lineTo(tx(t.pos.x) + 4, tz(t.pos.z));
-      ctx.lineTo(tx(t.pos.x), tz(t.pos.z) + 5);
-      ctx.lineTo(tx(t.pos.x) - 4, tz(t.pos.z));
+      ctx.moveTo(tx(t.pos.x), tz(t.pos.z) - 5 * k);
+      ctx.lineTo(tx(t.pos.x) + 4 * k, tz(t.pos.z));
+      ctx.lineTo(tx(t.pos.x), tz(t.pos.z) + 5 * k);
+      ctx.lineTo(tx(t.pos.x) - 4 * k, tz(t.pos.z));
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -307,26 +341,32 @@ export class Hud {
       if (!sim.canSee(me, f)) continue;
       ctx.fillStyle = hex(f.color);
       ctx.beginPath();
-      ctx.arc(tx(f.pos.x), tz(f.pos.z), 2.5, 0, Math.PI * 2);
+      ctx.arc(tx(f.pos.x), tz(f.pos.z), 2.5 * k, 0, Math.PI * 2);
       ctx.fill();
     }
     for (const p of sim.players) {
       ctx.globalAlpha = p.ghost ? 0.4 : 1;
       ctx.fillStyle = hex(p.color);
       ctx.strokeStyle = p.id === me.id ? '#000' : 'rgba(0,0,0,0.4)';
-      ctx.lineWidth = p.id === me.id ? 2 : 1;
+      ctx.lineWidth = (p.id === me.id ? 2 : 1) * k;
       ctx.beginPath();
-      ctx.arc(tx(p.pos.x), tz(p.pos.z), p.id === me.id ? 4.5 : 3.5, 0, Math.PI * 2);
+      ctx.arc(tx(p.pos.x), tz(p.pos.z), (p.id === me.id ? 4.5 : 3.5) * k, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
     // View direction.
     ctx.strokeStyle = '#fff';
+    ctx.lineWidth = k;
     ctx.beginPath();
     ctx.moveTo(tx(me.pos.x), tz(me.pos.z));
-    ctx.lineTo(tx(me.pos.x) + Math.sin(this.view.cameraYaw) * 14, tz(me.pos.z) + Math.cos(this.view.cameraYaw) * 14);
+    ctx.lineTo(tx(me.pos.x) + Math.sin(this.view.cameraYaw) * 14 * k, tz(me.pos.z) + Math.cos(this.view.cameraYaw) * 14 * k);
     ctx.stroke();
+  }
+
+  private drawGoalPointer(ctx: CanvasRenderingContext2D, size: number, cx: number, cz: number, range: number) {
+    const sim = this.sim;
+    const me = this.me;
 
     // Point from the edge to what matters off the map: a revival totem for a ghost, otherwise the nearest hunt.
     const goalTotem = me.ghost ? this.nearestTotem('revive') : undefined;

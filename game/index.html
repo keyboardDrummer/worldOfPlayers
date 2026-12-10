@@ -32,7 +32,7 @@
         <p id="menu-error"></p>
         <p class="small">
           <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> start / pick / totem ·
-          <kbd>F</kbd> or click: attack or shield · <kbd>Q</kbd> Sixth sense · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
+          <kbd>F</kbd> or click: attack or shield · <kbd>Q</kbd> Sixth sense · hold <kbd>Tab</kbd> map · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
         </p>
       </div>
     </div>
@@ -44,6 +44,7 @@
       <div id="feed"></div>
       <div id="board"></div>
       <canvas id="minimap" width="180" height="180"></canvas>
+      <div id="bigmap-wrap"><canvas id="bigmap"></canvas><div class="bigmap-legend"><span class="lg hunt">flower spot</span><span class="lg devil">devil totem</span><span class="lg angel">angel totem</span><span class="lg revive">revival totem</span></div></div>
       <div id="meters">
         <div class="meter"><span>Stamina (Shift)</span><div class="bar"><div id="stamina-fill"></div></div></div>
         <div class="meter"><span id="sense-label">Sixth sense</span><div class="bar"><div id="sense-fill"></div></div></div>
@@ -67,8 +68,8 @@
           <li>Hold <kbd>E</kbd> near a flower to pick it.</li>
           <li>Everyone earns 10 Prestige per flower they pick.</li>
           <li>A hunt lasts 90 seconds, ends when all flowers are gone, and stops if nobody has been in the hunt area for 15 seconds.</li>
-          <li><b>Devil totem</b> (red): press <kbd>E</kbd> for a sword or a bow and 60 seconds to hunt players, 20 Prestige per kill. <kbd>F</kbd> or click attacks where you look. A sword is raised before it strikes; press again right after a strike to chain a backhand and an overhead finisher. A bow takes a second to draw, and its arrow arcs down at whoever is closest to your aim.</li>
-          <li><b>Angel totem</b> (gold): press <kbd>E</kbd> for a shield, extra speed and 60 seconds to disarm the armed, 50 Prestige each. <kbd>F</kbd> or click raises it for a moment: block a swing as it comes down (too early and you are hit), stop arrows, or raise it right into someone armed.</li>
+          <li><b>Devil totem</b> (red): press <kbd>E</kbd> for a sword or a bow and 60 seconds to hunt players, 40 Prestige per kill. <kbd>F</kbd> or click attacks where you look. A sword is raised before it strikes; press again right after a strike to chain a backhand and an overhead finisher. A bow takes a second to draw, and its arrow arcs down at whoever is closest to your aim.</li>
+          <li><b>Angel totem</b> (gold): press <kbd>E</kbd> for a shield, extra speed and 60 seconds to disarm the armed, 60 Prestige each. <kbd>F</kbd> or click raises it for a moment: block a swing as it comes down (too early and you are hit), stop arrows, or raise it right into someone armed.</li>
           <li>Anyone hit by a sword or an arrow becomes a <b>ghost</b>. Walk to a <b>revival totem</b> (cyan) and press <kbd>E</kbd> to come back. Each one moves after it is used.</li>
           <li><kbd>M</kbd> turns the music on or off.</li>
         </ul>
