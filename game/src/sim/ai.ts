@@ -209,8 +209,8 @@ export class BotBrain {
     const sim = this.sim;
     const p = this.player;
     if (p.ghost || p.quest || this.totemGoal !== null) return;
-    // Busy picking flowers: less likely to leave.
-    const busy = this.mode === 'hunt' && this.known.size > 0 ? 0.5 : 1;
+    // Busy in a flower hunt: much less likely to walk away from it.
+    const busy = this.mode === 'hunt' && sim.isHunting(p) ? 0.12 : 1;
     for (const t of sim.totems) {
       if (t.kind === 'revive' || t.readyAt > sim.time) continue;
       const far = dist(p.pos, t.pos) > 140 ? 0.4 : 1;
