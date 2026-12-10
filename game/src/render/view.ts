@@ -187,7 +187,23 @@ export class WorldView {
 
     s.add(this.buildTerrain(w));
     // Plain meadow beyond the edge of the map, so the world does not end in the sky.
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), lambert(0x6f9f49));
+    // Ground to the horizon around the map, with the map itself cut out: valleys in the
+    // map dip below this plane, and it must never cover them.
+    const outerShape = new THREE.Shape();
+    outerShape.moveTo(-1000, -1000);
+    outerShape.lineTo(1000, -1000);
+    outerShape.lineTo(1000, 1000);
+    outerShape.lineTo(-1000, 1000);
+    outerShape.closePath();
+    const hole = new THREE.Path();
+    const H = w.halfSize;
+    hole.moveTo(-H, -H);
+    hole.lineTo(-H, H);
+    hole.lineTo(H, H);
+    hole.lineTo(H, -H);
+    hole.closePath();
+    outerShape.holes.push(hole);
+    const outer = new THREE.Mesh(new THREE.ShapeGeometry(outerShape), lambert(0x6f9f49));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -3;
     s.add(outer);
@@ -732,7 +748,7 @@ export class WorldView {
           : p.quest?.kind === 'angel'
             ? ' <span class="tag angel">angel</span>'
             : hunting
-              ? ' <span class="tag">hunting</span>'
+              ? ' <span class="tag">gathering</span>'
               : '';
       const html =
         `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
