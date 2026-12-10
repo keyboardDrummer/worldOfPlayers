@@ -1,4 +1,4 @@
-import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v } from './math';
+import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v, wrapDelta } from './math';
 import {
   ARROW_SPEED,
   BLOCK_TIME,
@@ -527,7 +527,7 @@ export class BotBrain {
   private chooseTarget(): { id: number; pos: Vec2 } | null {
     const sim = this.sim;
     const p = this.player;
-    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(o.pos.x - p.pos.x) < 30 && Math.abs(o.pos.z - p.pos.z) < 30);
+    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(wrapDelta(o.pos.x - p.pos.x)) < 30 && Math.abs(wrapDelta(o.pos.z - p.pos.z)) < 30);
     let best: { id: number; pos: Vec2 } | null = null;
     let bestScore = Infinity;
     for (const [id, pos] of this.known) {

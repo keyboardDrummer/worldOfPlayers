@@ -56,8 +56,9 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| One game per arena | There are three hunt spots on the map, each with its own game. The marker stone's flag, a ring on the ground and a light beam show where they are: green when free, pink while a hunt runs |
+| One game per arena | There are twelve hunt spots on the map, each with its own game. The marker stone's flag, a ring on the ground and a light beam show where they are: green when free, pink while a hunt runs |
 | Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the marker stone is in the middle. After its hunt a spot moves 55 to 120 m away, keeping its distance from the other spots |
+| No edge of the world | The map wraps around: walk off the east edge and you come back in from the west, and the same for north and south. Hills, streams and groves continue seamlessly across, and distances, fights, arrows, bot paths and both maps all take the short way around |
 | Claiming an arena | Press E at the marker. It is free for all: there are no teams |
 | Claimed until it ends or times out | A hunt lasts 90 s, ends early when no flowers are left, and stops when nobody has been in the hunt area for 15 s. The player who started it has no special role after that |
 | Arenas stay open | Anyone can walk in during a hunt and pick flowers. Sprinting over a flower in the open tramples it |
@@ -107,7 +108,7 @@ away, so a very near hunt still wins but a deserted one beats a popular one at a
   - `sim.ts`: players, movement, picking, trampling, the hunt spots, totems, quests and combat.
   - `ai.ts`: bot brains and the director that runs them.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
-  - `world.ts`: the generated landscape (height map, streams, bridges, props) and picking hunt areas.
+  - `world.ts`: the generated landscape (height map, streams, bridges, props, all tiling seamlessly around the wrap-around map) and picking hunt areas.
   - `nav.ts`: A* path finding for AI players.
   - `roster.ts`: the AI players.
 - `src/render/view.ts`: three.js scene. Flowers are drawn only if your character can perceive them.

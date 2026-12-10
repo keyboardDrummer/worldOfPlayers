@@ -12,6 +12,7 @@ import {
   scale,
   sub,
   v,
+  wrap,
 } from './math';
 import {
   SENSE_REVEAL_SECONDS,
@@ -297,7 +298,8 @@ const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west'
 
 /** "north-east" and so on, with north toward -z (the top of the map). */
 export function compassDir(from: Vec2, to: Vec2) {
-  const ang = Math.atan2(to.x - from.x, -(to.z - from.z));
+  const d = sub(to, from);
+  const ang = Math.atan2(d.x, -d.z);
   return DIRS[(Math.round(ang / (Math.PI / 4)) + 8) % 8];
 }
 
@@ -477,6 +479,9 @@ export class Sim {
     for (const p of [...this.players]) this.stepPlayer(p, dt);
     this.stepArrows(dt);
     this.resolveCollisions();
+    // The map wraps around: whoever walked off one edge comes back in at the other.
+    for (const p of this.players) p.pos = wrap(p.pos);
+    for (const a of this.arrows) a.pos = wrap(a.pos);
     this.trample();
     for (const h of this.hunts) this.updateGame(h, dt);
     for (const p of this.players) {
@@ -660,7 +665,7 @@ export class Sim {
   private useTotem(p: Player, t: Totem) {
     if (t.kind === 'revive') {
       p.ghost = false;
-      p.pos = add(t.pos, scale(fromHeading(p.facing), -1.2));
+      p.pos = wrap(add(t.pos, scale(fromHeading(p.facing), -1.2)));
       if (this.world.blocked(p.pos)) p.pos = this.world.findLand(this.rng, t.pos, 1, 2.5);
       p.safeUntil = this.time + REVIVE_SAFE_SECONDS;
       p.stamina = staminaMax(p.skills);
@@ -716,13 +721,12 @@ export class Sim {
   /** Somewhere on dry, open land, away from hunt areas and other totems. */
   findTotemSpot(near?: Vec2): Vec2 {
     const w = this.world;
-    const lim = w.halfSize - 15;
+    const lim = w.halfSize;
     for (let attempt = 0; attempt < 600; attempt++) {
       const relax = attempt > 400;
       const c = near
-        ? add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60)))
+        ? wrap(add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60))))
         : v(this.rng.range(-lim, lim), this.rng.range(-lim, lim));
-      if (Math.abs(c.x) > lim || Math.abs(c.z) > lim) continue;
       if (w.blocked(c) || w.streamDistAt(c) < 4 || w.obstaclesNear(c, 2).length > 0) continue;
       if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
       if (!relax && this.totems.some((t) => dist(c, t.pos) < 25)) continue;
@@ -961,13 +965,13 @@ export class Sim {
     for (let attempt = 0; attempt < 200; attempt++) {
       const a = this.rng.range(0, Math.PI * 2);
       const r = 2.5 + Math.sqrt(this.rng.next()) * (arena.radius - 4);
-      const p = add(arena.center, scale(fromHeading(a), r));
+      const p = wrap(add(arena.center, scale(fromHeading(a), r)));
       if (w.blocked(p) || w.obstaclesNear(p, 0.8).length > 0) continue;
       if (w.bushesNear(p, 2).some((b) => dist(b.pos, p) < b.radius + 0.6)) continue;
       if (this.flowers.some((f) => f.state === 'growing' && dist(f.pos, p) < 2.5)) continue;
       return p;
     }
-    return add(arena.center, v(1.5, 0));
+    return wrap(add(arena.center, v(1.5, 0)));
   }
 
   private updateGame(h: HuntSpot, dt: number) {

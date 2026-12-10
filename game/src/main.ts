@@ -193,7 +193,7 @@ function run(
   $('menu').style.display = 'none';
   const view = new WorldView($('app'), sim, me);
   const firstHunt = sim.nearestHunt(me.pos)!.arena.center;
-  view.cameraYaw = Math.atan2(firstHunt.x - me.pos.x, firstHunt.z - me.pos.z);
+  view.cameraYaw = heading(sub(firstHunt, me.pos));
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);
@@ -211,10 +211,10 @@ function run(
   let heardSeq = 0;
   const near = (id: number, r = 12) => {
     const p = sim.player(id);
-    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < r;
+    return !!p && dist(p.pos, me.pos) < r;
   };
   const close = (at: { x: number; z: number } | undefined, r: number) =>
-    !!at && Math.hypot(at.x - me.pos.x, at.z - me.pos.z) < r;
+    !!at && dist(at, me.pos) < r;
   let lastSenseUntil = -1;
   const sounds = () => {
     for (const e of sim.events) {
