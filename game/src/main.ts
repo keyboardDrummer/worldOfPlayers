@@ -1,4 +1,5 @@
 import './style.css';
+import * as THREE from 'three';
 import { Music, Sfx } from './audio';
 import { Hud } from './hud';
 import { HumanInput } from './input';
@@ -7,7 +8,17 @@ import { WorldView, escapeHtml } from './render/view';
 import { AIDirector } from './sim/ai';
 import { AI_PLAYERS, populate, worldOptionsFor } from './sim/roster';
 import { Rng } from './sim/math';
-import { ARROW_DEFAULT_RANGE, ARROW_MAX_RANGE, Player, PlayerInput, Sim } from './sim/sim';
+import {
+  ARROW_DEFAULT_RANGE,
+  ARROW_MAX_RANGE,
+  ARROW_SPEED,
+  BOW_DRAW,
+  CATAPULT_DRAW,
+  Player,
+  PlayerInput,
+  Sim,
+  pigeonAt,
+} from './sim/sim';
 import { angleDiff, dist, heading, sub } from './sim/math';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
 import { World } from './sim/world';
@@ -104,7 +115,7 @@ function startLocal(opts: Parameters<typeof populate>[2]) {
   const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
   setupInvite(host);
   run(sim, me, (input, step) => {
-    me.input = withAimDist(sim, me, input.read(step));
+    me.input = withAim(sim, me, input.view, input.read(step));
     ai.update(step);
     sim.step(step);
   }, { ai, host });
@@ -129,7 +140,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     let sendTimer = 0;
     let pending: PlayerInput | null = null;
     run(sim, me, (input, step) => {
-      const i = withAimDist(sim, me, input.read(step));
+      const i = withAim(sim, me, input.view, input.read(step));
       // Keep one-shot actions until they are sent.
       pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
       sendTimer -= step;
@@ -236,12 +247,15 @@ function run(
         : e.type === 'disarm' ? (byMe ? 'celebrate' : mine || close(e.at, 30) ? 'disarm' : null)
         : e.type === 'draw' ? (byMe || close(e.at, 20) ? 'draw' : null)
         : e.type === 'revive' ? (byMe ? 'revive' : null)
+        : e.type === 'sling' ? (byMe || close(e.at, 20) ? 'sling' : null)
+        : e.type === 'pigeon' ? (byMe ? 'pigeonHit' : close(e.at, 30) ? 'thud' : null)
+        : e.type === 'flush' ? (close(e.at, 30) ? 'flap' : null)
         : null;
       if (sfx) music.play(sfx);
     }
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
-    const g = sim.huntOf(me)?.game;
+    const g = sim.huntOf(me)?.game ?? sim.rangeOf(me)?.game;
     music.mood = me.quest
       ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
       : g ? (g.timeLeft < 15 ? 'urgent' : 'hunt')
@@ -273,21 +287,54 @@ function run(
   requestAnimationFrame(frame);
 }
 
+/** How close (in radians) a pigeon must be to your line of aim for the shot to go to its height. */
+const PIGEON_AIM_HELP = 0.12;
+
 /**
- * Bow range help: you choose the direction, and the arrow is lobbed to come down
- * at the distance of whoever is closest to your line of aim.
+ * Bow and catapult aiming. You choose the direction with the camera: its heading,
+ * and how far it is tilted up (look up past level to aim up into the trees).
+ * - A pigeon close to your line of aim: the shot arcs to be at its height when it
+ *   gets there (where a flying one will be by then). The heading is still yours.
+ * - Otherwise, looking up: the shot follows your line of aim.
+ * - Otherwise: the shot is lobbed to come down at the distance of whoever is closest
+ *   to your line of aim, at chest height.
  */
-function withAimDist(sim: Sim, me: Player, i: PlayerInput): PlayerInput {
-  if (me.item !== 'bow' || i.aim === undefined) return i;
+function withAim(sim: Sim, me: Player, view: WorldView | null, i: PlayerInput): PlayerInput {
+  if ((me.item !== 'bow' && me.item !== 'catapult') || i.aim === undefined || !view) return i;
+  const { from, dir } = view.aimRay();
+  // When the shot leaves: the end of the draw, or a full draw from now.
+  const release = me.action ? me.action.end : sim.time + (me.item === 'catapult' ? CATAPULT_DRAW : BOW_DRAW);
+  let pigeon: { d: number; y: number } | null = null;
+  let bestOff = PIGEON_AIM_HELP;
+  for (const pg of sim.pigeons) {
+    if ((pg.state !== 'perched' && pg.state !== 'flying') || !sim.canSeePigeon(me, pg)) continue;
+    let at = pigeonAt(pg, release);
+    at = pigeonAt(pg, release + dist(me.pos, at.pos) / ARROW_SPEED);
+    const to = new THREE.Vector3(at.pos.x - from.x, at.y - from.y, at.pos.z - from.z);
+    const d = Math.hypot(to.x, to.z);
+    if (d > ARROW_MAX_RANGE) continue;
+    const off = to.angleTo(dir);
+    if (off < bestOff) {
+      bestOff = off;
+      pigeon = { d, y: at.y };
+    }
+  }
+  if (pigeon) return { ...i, aimDist: pigeon.d, aimY: pigeon.y };
+  const el = Math.asin(dir.y);
+  if (el > 0.12) {
+    // Looking up at nothing in particular: along the line of aim.
+    const d = Math.min(ARROW_DEFAULT_RANGE, 30 / Math.max(0.2, Math.tan(el)));
+    return { ...i, aimDist: d, aimY: from.y + Math.tan(el) * d };
+  }
   let best = ARROW_DEFAULT_RANGE;
-  let bestOff = 0.3;
+  let bestPlayerOff = 0.3;
   for (const q of sim.players) {
     if (q === me || q.ghost) continue;
     const d = dist(me.pos, q.pos);
     if (d > ARROW_MAX_RANGE) continue;
     const off = Math.abs(angleDiff(heading(sub(q.pos, me.pos)), i.aim));
-    if (off < bestOff) {
-      bestOff = off;
+    if (off < bestPlayerOff) {
+      bestPlayerOff = off;
       best = d;
     }
   }

@@ -1,6 +1,21 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
 import { Vec2, clampLen, dist, v } from './sim/math';
-import { ARROW_GRAVITY, ARROW_SPEED, Arrow, Flower, GameResult, HuntSpot, Player, PlayerInput, Sim, SimEvent, Totem, emptyInput } from './sim/sim';
+import {
+  ARROW_GRAVITY,
+  ARROW_SPEED,
+  Arrow,
+  Flower,
+  GameResult,
+  HuntSpot,
+  Pigeon,
+  Player,
+  PlayerInput,
+  ShootSpot,
+  Sim,
+  SimEvent,
+  Totem,
+  emptyInput,
+} from './sim/sim';
 import { Skills, isValidBuild } from './sim/skills';
 
 /**
@@ -35,6 +50,8 @@ interface Snapshot {
   t: 'snap';
   time: number;
   hunts: HuntSpot[];
+  ranges: ShootSpot[];
+  pigeons: Pigeon[];
   totems: Totem[];
   arrows: Arrow[];
   players: PlayerState[];
@@ -185,6 +202,7 @@ export class Host {
         use: p.input.use || !!i?.use,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
+        ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
       };
     }
   }
@@ -216,6 +234,8 @@ export function makeSnapshot(sim: Sim): Snapshot {
     t: 'snap',
     time: sim.time,
     hunts: sim.hunts,
+    ranges: sim.ranges,
+    pigeons: sim.pigeons,
     totems: sim.totems,
     arrows: sim.arrows,
     players: sim.players.map(({ input: _input, ...rest }) => rest),
@@ -284,6 +304,8 @@ export class Guest {
   apply(sim: Sim, s: Snapshot) {
     sim.time = s.time;
     sim.hunts.splice(0, sim.hunts.length, ...s.hunts);
+    sim.ranges.splice(0, sim.ranges.length, ...(s.ranges ?? []));
+    sim.pigeons.splice(0, sim.pigeons.length, ...(s.pigeons ?? []));
     sim.totems.splice(0, sim.totems.length, ...s.totems);
     sim.arrows.splice(0, sim.arrows.length, ...s.arrows);
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);
@@ -316,6 +338,8 @@ export class Guest {
 
   /** Glide drawn positions toward the latest snapshot, to hide the 20 Hz updates. */
   smooth(sim: Sim, dt: number) {
+    // The clock runs on between snapshots, so pigeons fly smoothly (the next snapshot resets it).
+    sim.time += dt;
     // Arrows fly on between snapshots.
     for (const a of sim.arrows) {
       a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);

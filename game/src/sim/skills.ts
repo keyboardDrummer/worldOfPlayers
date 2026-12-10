@@ -13,7 +13,7 @@ export const SKILL_BUDGET = 12;
 export const MAX_RANK = 8;
 
 export const SKILL_INFO: Record<keyof Skills, { label: string; help: string }> = {
-  sight: { label: 'Sight', help: 'See flowers from further away, and spot ones hidden in bushes' },
+  sight: { label: 'Sight', help: 'See flowers from further away, spot ones hidden in bushes, and pigeons among the leaves' },
   sixthSense: {
     label: 'Sixth sense: quests',
     help: 'Sense the nearest flower (Q). Higher ranks reach further and recharge faster',
@@ -31,6 +31,9 @@ export const isValidBuild = (s: Skills) =>
 export const sightRange = (s: Skills) => 9 + 2.5 * s.sight;
 /** Distance at which a flower hidden in a bush becomes visible. */
 export const hiddenSightRange = (s: Skills) => 2 + 0.7 * s.sight;
+
+/** Distance at which a pigeon sitting among the leaves becomes visible. */
+export const pigeonSightRange = (s: Skills) => 14 + 3 * s.sight;
 
 export const senseRange = (s: Skills) => 16 + 5 * s.sixthSense;
 export const senseCooldown = (s: Skills) => 18 - 1.5 * s.sixthSense;

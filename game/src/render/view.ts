@@ -1,7 +1,21 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { Rng, angleDiff, dist, heading } from '../sim/math';
-import { ARROW_SPEED, Arrow, BOW_DRAW, Flower, PICK_TIME, Player, Sim, Totem, TotemKind } from '../sim/sim';
+import {
+  ARROW_LAUNCH_HEIGHT,
+  ARROW_SPEED,
+  Arrow,
+  BOW_DRAW,
+  CATAPULT_DRAW,
+  Flower,
+  PICK_TIME,
+  Pigeon,
+  Player,
+  Sim,
+  Totem,
+  TotemKind,
+  pigeonAt,
+} from '../sim/sim';
 import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -22,6 +36,7 @@ interface PlayerView {
   sword: THREE.Object3D;
   bow: THREE.Object3D;
   shield: THREE.Object3D;
+  catapult: THREE.Object3D;
   /** Little devil horns or an angel halo, worn during a quest. */
   horns: THREE.Object3D;
   halo: THREE.Object3D;
@@ -86,12 +101,46 @@ const SLASH_MAT = new THREE.MeshBasicMaterial({
   depthWrite: false,
   blending: THREE.AdditiveBlending,
 });
+/** The colours of a pigeon shoot's marker: free, running, resting. */
+export const SHOOT_COLORS = { free: 0x6ab7ff, running: 0xff9f40, resting: 0x999999 };
+
+/**
+ * How far up the shot goes for a camera pitch: level with the default view, up
+ * when the camera looks up (negative pitch), a little down when it looks down.
+ */
+export const AIM_LEVEL_PITCH = 0.42;
+export const aimElevation = (cameraPitch: number) => Math.max(-0.25, Math.min(1.35, AIM_LEVEL_PITCH - cameraPitch));
+/** The lowest the camera goes: below this it stays put and tilts up instead, so it never digs into the ground. */
+const CAMERA_LOW_PITCH = 0.1;
+
+const PIGEON_LOOK = {
+  body: new THREE.SphereGeometry(0.17, 12, 10),
+  head: new THREE.SphereGeometry(0.1, 10, 8),
+  beak: new THREE.ConeGeometry(0.025, 0.08, 6),
+  wing: new THREE.SphereGeometry(0.15, 10, 6),
+  tail: new THREE.BoxGeometry(0.12, 0.02, 0.16),
+  eye: new THREE.SphereGeometry(0.018, 6, 4),
+  grey: new THREE.MeshLambertMaterial({ color: 0x9aa3b0 }),
+  dark: new THREE.MeshLambertMaterial({ color: 0x6a7280 }),
+  neck: new THREE.MeshLambertMaterial({ color: 0x5e8f7d, emissive: 0x2a2a55, emissiveIntensity: 0.4 }),
+  beakMat: new THREE.MeshLambertMaterial({ color: 0xe0a25a }),
+};
+
+interface PigeonView {
+  root: THREE.Group;
+  wings: THREE.Object3D[];
+  shown: number;
+}
+
 const ARROW_GEO = {
   shaft: new THREE.CylinderGeometry(0.02, 0.02, 0.8, 5),
   tip: new THREE.ConeGeometry(0.05, 0.15, 6),
   shaftMat: new THREE.MeshLambertMaterial({ color: 0x8a6a42 }),
   tipMat: new THREE.MeshLambertMaterial({ color: 0x555555 }),
 };
+
+const STONE_GEO = new THREE.DodecahedronGeometry(0.07, 0);
+const STONE_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8578 });
 
 function makeBeacon(color: number, radius: number) {
   const beacon = new THREE.Mesh(
@@ -156,6 +205,10 @@ export class WorldView {
   private markers: HuntMarker[] = [];
   private totemViews = new Map<number, TotemView>();
   private arrowViews: THREE.Group[] = [];
+  private pigeonViews = new Map<number, PigeonView>();
+  private shootMarkers: HuntMarker[] = [];
+  /** The crosshair, shown while holding a bow or a catapult. */
+  private crosshair: HTMLDivElement;
   private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
   private seenEventSeq = 0;
   private senseBeam!: THREE.Mesh;
@@ -185,6 +238,9 @@ export class WorldView {
     this.labels.domElement.className = 'labels';
     container.appendChild(this.labels.domElement);
     this.buildStatic(sim.world);
+    this.crosshair = document.createElement('div');
+    this.crosshair.className = 'crosshair';
+    container.appendChild(this.crosshair);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -663,7 +719,21 @@ export class WorldView {
     shield.position.set(0.06, -0.24, 0.14);
     shield.rotation.x = Math.PI / 2;
     shield.rotation.z = Math.PI / 2;
-    armR.add(sword, bow);
+    // A catapult: a forked stick with a rubber band, for the pigeon shoot.
+    const catapult = new THREE.Group();
+    const wood = lambert(0x8a5a2e);
+    const handle = mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.22, 6), wood, 0, 0, 0);
+    catapult.add(handle);
+    for (const side of [-1, 1]) {
+      const prong = mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.16, 6), wood, 0.05 * side, 0.17, 0);
+      prong.rotation.z = -0.4 * side;
+      catapult.add(prong);
+    }
+    const band = mesh(new THREE.BoxGeometry(0.16, 0.012, 0.012), lambert(0xc0392b), 0, 0.24, 0, false);
+    catapult.add(band);
+    catapult.position.set(0, -0.32, 0.06);
+    catapult.rotation.x = Math.PI / 2;
+    armR.add(sword, bow, catapult);
     // An arrow on the string while drawing; it slides back as the string is pulled.
     const nocked = new THREE.Group();
     const nShaft = mesh(ARROW_GEO.shaft, ARROW_GEO.shaftMat, 0, 0, 0, false);
@@ -679,7 +749,7 @@ export class WorldView {
     trail.visible = false;
     root.add(trail);
     armL.add(shield);
-    sword.visible = bow.visible = shield.visible = false;
+    sword.visible = bow.visible = shield.visible = catapult.visible = false;
 
     body.add(legL, legR, torso, armL, armR, head);
     root.add(body);
@@ -696,7 +766,7 @@ export class WorldView {
     obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, catapult, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -880,6 +950,35 @@ export class WorldView {
       m.flag.rotation.y = Math.sin(time * 2) * 0.25;
     });
 
+    // Pigeon shoot spots: blue when free, orange while a shoot runs, grey while resting.
+    while (this.shootMarkers.length < sim.ranges.length) this.shootMarkers.push(this.buildMarker());
+    this.shootMarkers.forEach((m, i) => {
+      const r = sim.ranges[i];
+      m.group.visible = !!r;
+      if (m.boundary) m.boundary.visible = !!r;
+      if (!r) return;
+      this.placeMarker(m, r.arena);
+      const color = r.game ? SHOOT_COLORS.running : sim.time < r.freeAt ? SHOOT_COLORS.resting : SHOOT_COLORS.free;
+      for (const o of [m.ring, m.flag, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
+      (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.3 + 0.12 * Math.sin(time * 2);
+      const dm = dist(me.pos, r.arena.center);
+      (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
+      m.flag.rotation.y = Math.sin(time * 2) * 0.25;
+    });
+
+    // Pigeons: up in the trees (seen only within Sight), flapping between them, or tumbling down when hit.
+    const livePigeons = new Set<number>();
+    for (const pg of sim.pigeons) {
+      livePigeons.add(pg.id);
+      this.drawPigeon(pg, time, dt);
+    }
+    for (const [id, v] of this.pigeonViews) {
+      if (livePigeons.has(id)) continue;
+      this.scene.remove(v.root);
+      this.pigeonViews.delete(id);
+    }
+
     // Totems: there while ready; gone (respawning elsewhere) otherwise.
     const liveTotems = new Set<number>();
     for (const t of sim.totems) {
@@ -914,6 +1013,7 @@ export class WorldView {
       if (e.type === 'disarm') this.burst(e.at, y + 1.2, [0xffd54a, 0xfff2b0, 0xff8fa3, 0x8fd3ff], 40, 6, 9);
       else if (e.type === 'kill') this.burst(e.at, y + 0.9, [0xdff6ff, 0xffffff], 24, 2.2, -1.5);
       else if (e.type === 'block') this.burst(e.at, y + 1.1, [0xfff2b0], 10, 4, 6);
+      else if (e.type === 'pigeon') this.burst(e.at, e.y ?? y + 4, [0xffffff, 0xcfd6df, 0x9aa3b0], 22, 2.5, 3);
     }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const q = this.particles[i];
@@ -938,17 +1038,23 @@ export class WorldView {
       g.visible = !!a;
       if (!a) return;
       g.position.set(a.pos.x, a.y, a.pos.z);
+      (g.userData.arrow as THREE.Object3D).visible = !a.stone;
+      (g.userData.stone as THREE.Object3D).visible = !!a.stone;
       // Point along the flight path: nose up while rising, down while falling.
       g.rotation.set(-Math.atan2(a.vy, ARROW_SPEED), Math.atan2(a.dir.x, a.dir.z), 0, 'YXZ');
     });
 
     // Third-person camera.
     const target = new THREE.Vector3(me.pos.x, w.groundAt(me.pos) + 1.4, me.pos.z);
+    // Below a low pitch the camera stops sinking and tilts up instead, so you can look
+    // (and aim) up into the trees without the camera ending up in the ground.
+    const posPitch = Math.max(CAMERA_LOW_PITCH, this.cameraPitch);
+    const lookUp = posPitch - this.cameraPitch;
     const offset = new THREE.Vector3(
-      -Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch),
-      Math.sin(this.cameraPitch),
-      -Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch),
-    ).multiplyScalar(this.cameraDistance);
+      -Math.sin(this.cameraYaw) * Math.cos(posPitch),
+      Math.sin(posPitch),
+      -Math.cos(this.cameraYaw) * Math.cos(posPitch),
+    ).multiplyScalar(this.cameraDistance * (1 - 0.35 * Math.min(1, lookUp)));
     // Pull the camera in when a tree crown or boulder is between it and the player.
     const L = offset.length();
     const dir = offset.clone().normalize();
@@ -969,6 +1075,8 @@ export class WorldView {
     const camGround = w.terrainAt(this.camera.position.x, this.camera.position.z) + 0.6;
     if (this.camera.position.y < camGround) this.camera.position.y = camGround;
     this.camera.lookAt(target);
+    if (lookUp > 0) this.camera.rotateX(lookUp);
+    this.placeCrosshair();
 
     // Shadows follow the player.
     this.sun.position.set(target.x + 30, target.y + 50, target.z + 20);
@@ -976,6 +1084,106 @@ export class WorldView {
 
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
+  }
+
+  /** Where the bow or catapult is aimed: from the shoulder, along the camera's heading, up by the camera's tilt. */
+  aimRay(): { from: THREE.Vector3; dir: THREE.Vector3 } {
+    const me = this.viewer;
+    const el = aimElevation(this.cameraPitch);
+    const from = new THREE.Vector3(me.pos.x, this.sim.world.groundAt(me.pos) + ARROW_LAUNCH_HEIGHT, me.pos.z);
+    const dir = new THREE.Vector3(Math.sin(this.cameraYaw) * Math.cos(el), Math.sin(el), Math.cos(this.cameraYaw) * Math.cos(el));
+    return { from, dir };
+  }
+
+  private placeCrosshair() {
+    const me = this.viewer;
+    const show = !me.ghost && (me.item === 'bow' || me.item === 'catapult');
+    this.crosshair.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    const { from, dir } = this.aimRay();
+    const p = from.addScaledVector(dir, 22).project(this.camera);
+    this.crosshair.style.left = `${((p.x + 1) / 2) * window.innerWidth}px`;
+    this.crosshair.style.top = `${((1 - p.y) / 2) * window.innerHeight}px`;
+  }
+
+  private pigeonView(pg: Pigeon): PigeonView {
+    let pv = this.pigeonViews.get(pg.id);
+    if (pv) return pv;
+    const root = new THREE.Group();
+    const L = PIGEON_LOOK;
+    const body = new THREE.Mesh(L.body, L.grey);
+    body.scale.set(1, 0.9, 1.35);
+    const head = new THREE.Mesh(L.head, L.dark);
+    head.position.set(0, 0.15, 0.17);
+    const neck = new THREE.Mesh(L.head, L.neck);
+    neck.scale.setScalar(0.9);
+    neck.position.set(0, 0.08, 0.13);
+    const beak = new THREE.Mesh(L.beak, L.beakMat);
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 0.14, 0.29);
+    const tail = new THREE.Mesh(L.tail, L.dark);
+    tail.position.set(0, 0.02, -0.27);
+    tail.rotation.x = -0.25;
+    root.add(body, neck, head, beak, tail);
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(L.eye, EYE_MAT);
+      eye.position.set(0.07 * side, 0.18, 0.23);
+      root.add(eye);
+    }
+    const wings: THREE.Object3D[] = [];
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(0.1 * side, 0.06, 0);
+      const wing = new THREE.Mesh(L.wing, L.dark);
+      wing.scale.set(1.5, 0.18, 0.9);
+      wing.position.x = 0.17 * side;
+      pivot.add(wing);
+      root.add(pivot);
+      wings.push(pivot);
+    }
+    // Drawn a bit larger than life, so a pigeon in a tree is a fair target on screen.
+    root.scale.setScalar(0.001);
+    this.scene.add(root);
+    pv = { root, wings, shown: 0 };
+    this.pigeonViews.set(pg.id, pv);
+    return pv;
+  }
+
+  private drawPigeon(pg: Pigeon, time: number, dt: number) {
+    const sim = this.sim;
+    const me = this.viewer;
+    const v = this.pigeonView(pg);
+    const w = sim.world;
+    let pos = pg.pos;
+    let y = pg.y;
+    let visible = pg.state === 'hit' ? dist(me.pos, pg.pos) < 60 : sim.canSeePigeon(me, pg);
+    if (pg.state === 'flying') {
+      const at = pigeonAt(pg, sim.time);
+      pos = at.pos;
+      y = at.y;
+      v.root.rotation.set(0, heading({ x: pg.to.pos.x - pg.from.pos.x, z: pg.to.pos.z - pg.from.pos.z }), 0);
+      const flap = Math.sin(time * 28 + pg.id) * 0.9;
+      v.wings[0].rotation.z = flap;
+      v.wings[1].rotation.z = -flap;
+    } else if (pg.state === 'hit') {
+      // Tumble down to the ground.
+      const t = sim.time - pg.hitAt;
+      const ground = w.groundAt(pg.pos) + 0.1;
+      y = Math.max(ground, pg.y - 4.9 * t * t);
+      v.root.rotation.set(Math.min(Math.PI, t * 6), pg.id, t * 4);
+      v.wings[0].rotation.z = 0.8;
+      v.wings[1].rotation.z = -0.8;
+      if (t > 6) visible = false;
+    } else if (pg.state === 'perched') {
+      // Sitting: wings folded, a little head bob now and then.
+      v.root.rotation.set(Math.sin(time * 3 + pg.id) > 0.9 ? 0.25 : 0, pg.id * 2.4, 0);
+      v.wings[0].rotation.z = 0.15;
+      v.wings[1].rotation.z = -0.15;
+    } else visible = false;
+    v.shown += ((visible ? 1 : 0) - v.shown) * Math.min(1, dt * 6);
+    v.root.visible = v.shown > 0.01;
+    v.root.position.set(pos.x, y, pos.z);
+    v.root.scale.setScalar(Math.max(0.001, v.shown) * 1.5);
   }
 
   private makeArrow(): THREE.Group {
@@ -986,7 +1194,10 @@ export class WorldView {
     const tip = new THREE.Mesh(ARROW_GEO.tip, ARROW_GEO.tipMat);
     tip.position.y = 0.45;
     inner.add(shaft, tip);
-    g.add(inner);
+    const stone = new THREE.Mesh(STONE_GEO, STONE_MAT);
+    g.add(inner, stone);
+    g.userData.arrow = inner;
+    g.userData.stone = stone;
     this.scene.add(g);
     return g;
   }
@@ -998,6 +1209,7 @@ export class WorldView {
     pv.halo.visible = !p.ghost && p.quest?.kind === 'angel';
     pv.sword.visible = p.item === 'sword';
     pv.bow.visible = p.item === 'bow';
+    pv.catapult.visible = p.item === 'catapult';
     pv.shield.visible = p.item === 'shield';
     const a = p.action;
     const swinging = a?.kind === 'swing';
@@ -1048,14 +1260,14 @@ export class WorldView {
     }
     if (a?.kind === 'draw') {
       // Bow arm out front; the other hand pulls the string back, slowly.
-      const k = Math.min(1, (sim.time - a.start) / BOW_DRAW);
+      const k = Math.min(1, (sim.time - a.start) / (p.item === 'catapult' ? CATAPULT_DRAW : BOW_DRAW));
       const ease = 1 - (1 - k) * (1 - k);
       pv.armR.rotation.x = -1.55;
       pv.armR.rotation.z = -0.1;
       pv.armL.rotation.x = -1.55 + 0.5 * ease;
       pv.armL.position.z = -0.25 * ease;
       pv.body.rotation.y = -0.25 * ease;
-      pv.nocked.visible = true;
+      pv.nocked.visible = p.item === 'bow';
       pv.nocked.position.set(-0.22, 0.8, 0.45 - 0.35 * ease);
       // Full draw: a little tremble.
       if (k >= 1) pv.nocked.position.y += Math.sin(sim.time * 40) * 0.006;
@@ -1063,7 +1275,7 @@ export class WorldView {
       pv.nocked.visible = false;
       pv.armL.position.z = 0;
     }
-    if (p.item === 'bow' && !a) {
+    if ((p.item === 'bow' || p.item === 'catapult') && !a) {
       pv.armR.rotation.x = Math.min(pv.armR.rotation.x, -0.4);
     }
     if (a?.kind === 'block') {

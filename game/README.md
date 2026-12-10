@@ -1,9 +1,14 @@
-# Flower hunt prototype
+# Flower hunt and Pigeon shoot prototype
 
-A playable 3D prototype of the first sport game in the [design doc](../docs/game-design.md#sport-games):
-**Flower hunt**. Flowers are hidden in a hunt area; claim it and pick as many as you can before the timer
-runs out, while other players walk in and interfere. After every hunt the next hunt area appears somewhere else
-in a generated landscape of hills, streams, bridges, boulders and woods.
+A playable 3D prototype of the first two sport games in the [design doc](../docs/game-design.md#sport-games):
+
+- **Flower hunt**. Flowers are hidden in a hunt area; claim it and pick as many as you can before the timer
+  runs out, while other players walk in and interfere.
+- **Pigeon shoot**. Pigeons sit in the trees of a large wooded area; borrow a catapult and hit as many as you
+  can before the timer runs out, without scaring them all off.
+
+After every game its area appears somewhere else in a generated landscape of hills, streams, bridges, boulders
+and woods.
 
 Built with [three.js](https://threejs.org/), TypeScript and Vite. It runs in the browser; there is no server.
 
@@ -46,8 +51,9 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| E (hold) | Start a hunt at the marker stone; take a totem's quest; revive as a ghost; pick a flower |
-| F or click | Attack (sword or bow) or raise the shield, toward where the camera looks |
+| E (hold) | Start a hunt or shoot at the marker stone, or borrow a catapult there; take a totem's quest; revive as a ghost; pick a flower |
+| F or click | Attack (sword or bow), sling a stone (catapult) or raise the shield, toward where the camera looks |
+| Mouse up, or R / V | Look up (and down). Past level the camera stops sinking and tilts up, so you can aim up into the trees |
 | Q | Sixth sense: a light beam marks the nearest flower |
 | M | Music on or off |
 | H / P | Help / pause (pause only works when playing alone) |
@@ -65,7 +71,20 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | No killing in sports | Flower hunts have no contact between players. Fighting happens through the quest totems instead |
 | Main skills: Sight, Sixth sense: quests, Running | 12 skill points to spend before playing. Sight sets how far you see flowers (and bush-hidden ones), Sixth sense the range and recharge of the flower sense, Running sprint speed and stamina |
 | Prestige visible on every player | Shown on name tags and the leaderboard |
-| Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of three revival totems; each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+| Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of the revival totems (five, more with big crowds); each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+
+## Pigeon shoot
+
+| Rule | In the prototype |
+| --- | --- |
+| Arenas | There are three shoot spots on the map (blue light beam and flag; orange while a shoot runs). They are much larger than flower hunt areas (34 to 42 m across the middle, against 20 to 26), because you shoot from a distance, and are picked where there are enough trees. After its shoot a spot moves to another patch of trees. Shoot areas may overlap the edge of a flower hunt area, but their markers stay apart |
+| Starting and joining | Press E at the marker stone to start a 75 s shoot. Anyone without gear presses E there to borrow a catapult for a running shoot. The catapult goes back when you walk out of the area or the shoot ends |
+| Pigeons | 18 pigeons sit on top of the tree crowns, up to two per tree. Sprinting within 10 m, walking within 3.5 m, a stone or arrow passing close, or a hit on a neighbour makes them fly up: usually to another tree in the area, but 30% leave for good |
+| Catapult | Quick to draw (0.45 s, a shot a second). The stone flies in an arc and is at the height you aim for when it gets there. Stones are harmless to players: the sport stays a sport, and the bow stays a devil's weapon. A devil's bow can shoot pigeons too |
+| Aiming | The heading is yours; look up to tilt the shot (a crosshair shows where it goes). When a pigeon is close to your line of aim, the shot goes to its height (where a flying one will be by then) |
+| Rewards | 10 Prestige for a pigeon in a tree, 20 for one in flight, to whoever hits it |
+| Main skills: Ranged attack, Sneaking, Sight | **Sight** sets how far away you can make out a pigeon among the leaves (14 m plus 3 m per rank; one in flight is always easy to see). There are no Ranged attack or Sneaking skills yet: aiming is up to you, and sneaking means walking slowly instead of sprinting |
+| Interference | Sprint through the trees to scare the pigeons off, or shoot them first |
 
 ## Totems and fights
 
@@ -85,7 +104,8 @@ rules: they only know flowers they have seen or sensed, they use the same speeds
 they act only through the same input a keyboard produces.
 
 Everyone plays for themselves, and a bot never waits around: it always heads for the closest way to earn
-Prestige, which is a running flower hunt, a free hunt spot to start, or a devil or angel totem. Each bot has a role
+Prestige, which is a running flower hunt, a free hunt spot to start, a pigeon shoot to start or join, or a devil or
+angel totem. Each bot has a role
 that makes its favourite count as closer (`ROLE_PREFERENCE` in `src/sim/ai.ts`). A **fighter** walks a bit further
 for a devil totem, a **guardian** for an angel totem, and a **builder** for flowers, but none of them walks across
 the map for it when something else is much nearer. Bots in a hunt stick with it until it is nearly picked clean.
@@ -101,10 +121,15 @@ The number of AI players is chosen on the start screen, up to 100. Bigger crowds
 totems, and bots prefer quiet places: every other player at or headed for a spot makes it count as further
 away, so a very near hunt still wins but a deserted one beats a popular one at a similar distance.
 
+At a pigeon shoot, a bot borrows a catapult, picks a pigeon it can see, and walks (never sprints, unless it is
+careless) to a spot 8 to 13 m away with no tree trunk in the way. It leads pigeons in flight, follows the ones that
+fly out of reach, and walks among the trees when it sees none. Its aim is a little off on each shot, more so at a
+bird in flight.
+
 ## Code layout
 
 - `src/sim/`: the game rules and AI, with no rendering, so they run headless in tests.
-  - `sim.ts`: players, movement, picking, trampling, the hunt spots, totems, quests and combat.
+  - `sim.ts`: players, movement, picking, trampling, the hunt and shoot spots, pigeons, totems, quests and combat.
   - `ai.ts`: bot brains and the director that runs them.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
   - `world.ts`: the generated landscape (height map, streams, bridges, props) and picking hunt areas.
@@ -114,10 +139,10 @@ away, so a very near hunt still wins but a deserted one beats a popular one at a
 - `src/net.ts`: browser-hosted multiplayer over WebRTC.
 - `src/audio.ts`: generated music and sound effects (Web Audio, no audio files). The music speeds up and adds drums during a hunt, and gets more urgent in the last 15 seconds of your own hunt.
 - `src/hud.ts`, `src/input.ts`, `src/main.ts`: overlay, controls and the game loop.
-- `test/sim.test.ts`: rule tests and headless AI games (`npm test`).
+- `test/sim.test.ts`, `test/pigeons.test.ts`: rule tests and headless AI games (`npm test`).
 
 ## Not in this prototype
 
-Directional combat, wounds, the wider world and other sport games. The open design questions in
+Directional combat, wounds, the wider world, the Ranged attack and Sneaking skills, and the other sport games. The open design questions in
 the Sport games section (whether interferers should gain, queues for the arena, how much Prestige sports pay)
 are answered here with simple placeholder choices that are easy to change.
