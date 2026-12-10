@@ -47,7 +47,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
 | E (hold) | Start a hunt at the marker stone; take a totem's quest; revive as a ghost; pick a flower |
-| F or click | Attack (sword or bow) or raise the shield, toward where the camera looks |
+| F or click | Attack (sword or bow) or raise the shield, toward where the camera looks; hold to keep the shield up |
 | Q | Sixth sense: a light beam marks the nearest flower |
 | M | Music on or off |
 | H / P | Help / pause (pause only works when playing alone) |
@@ -71,8 +71,8 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Totem | What it does |
 | --- | --- |
-| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 20 Prestige per kill. The sword combo is a slash from the right (raised for 0.4 s: the telegraph), a quicker backhand from the left, then an overhead finisher with more reach; each strike lunges forward. The bow takes 1 s to draw, and its arrow flies in an arc under gravity, lobbed to come down at the distance of whoever is closest to your aim. Arrows can sail over heads and stop at trees, boulders and the ground |
-| Angel (gold) | Press E for a shield, 30% more speed and a 60 s quest to disarm the armed: 50 Prestige each, with a celebration. Raising the shield covers your front for 0.3 s (then 0.9 s before you can raise it again). A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
+| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 40 Prestige per kill. The sword combo is a slash from the right (raised for 0.4 s: the telegraph), a quicker backhand from the left, then an overhead finisher with more reach; each strike lunges forward. The bow takes 1 s to draw, and its arrow flies in an arc under gravity, lobbed to come down at the distance of whoever is closest to your aim. Arrows can sail over heads and stop at trees, boulders and the ground |
+| Angel (gold) | Press E for a shield, 30% more speed and a 60 s quest to disarm the armed: 60 Prestige each, with a celebration. Tapping raises the shield over your front for 0.3 s (then 0.9 s before you can raise it again); holding keeps it up, but you walk at normal speed behind it. A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
 | Revival (cyan) | A ghost presses E to come back |
 
 A devil or angel totem moves somewhere else when its quest is taken and returns 30 s later. Quests end when the
@@ -93,7 +93,7 @@ the map for it when something else is much nearer. Bots in a hunt stick with it 
 Bram (guardian) is a steady all-rounder, Ilse (fighter) is a fast runner, Joost (guardian) relies on Sixth sense
 and has quick shield reflexes, Noor (builder) has sharp eyes and slow legs, Fenna (builder) is a careful searcher,
 and Tijs (fighter) is a careless sprinter who tramples flowers. With a sword they close in and swing, with a bow
-they keep their distance and lead their shots, with a shield they go after armed players; with nobody to fight they
+they keep their distance and lead their shots, with a shield they go after armed players, closing the last few meters behind a raised shield; with nobody to fight they
 gather flowers meanwhile. Their blocks are not perfect: each attack gets one roll against their reflexes. As
 ghosts they walk to the nearest revival totem.
 

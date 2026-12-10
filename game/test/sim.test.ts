@@ -214,6 +214,38 @@ describe('totems, quests and combat', () => {
     expect(sim.canBeHit(b)).toBe(false);
   });
 
+  it('an angel can hold the shield up, walking at normal speed behind it', () => {
+    const { sim, a, b } = duel();
+    giveQuest(sim, a, 'devil', 'sword');
+    giveQuest(sim, b, 'angel', 'shield');
+    b.input = { ...emptyInput(), use: true, hold: true, aim: Math.PI };
+    run(sim, 2);
+    expect(sim.isBlocking(b)).toBe(true);
+    // Still up long after a tap would have dropped it: a swing now is blocked.
+    a.input = { ...emptyInput(), use: true, aim: 0 };
+    run(sim, SWORD_WINDUP + 0.05);
+    expect(b.ghost).toBe(false);
+    expect(a.item).toBeNull();
+    // Letting go lowers it.
+    b.input = { ...emptyInput(), aim: Math.PI };
+    run(sim, 0.2);
+    expect(sim.isBlocking(b)).toBe(false);
+
+    // Walking behind the shield is slower than an angel's usual pace.
+    const pace = (hold: boolean) => {
+      const d = duel();
+      giveQuest(d.sim, d.b, 'angel', 'shield');
+      d.b.input = { ...emptyInput(), move: v(1, 0), use: hold, hold, aim: Math.PI };
+      const start = { ...d.b.pos };
+      run(d.sim, 1);
+      return dist(start, d.b.pos);
+    };
+    const held = pace(true);
+    const free = pace(false);
+    expect(held).toBeLessThan(free * 0.9);
+    expect(held).toBeGreaterThan(free * 0.6);
+  });
+
   it('a well-timed shield block disarms the swordsman; one raised too early gets you killed', () => {
     const { sim, a, b } = duel();
     giveQuest(sim, a, 'devil', 'sword');

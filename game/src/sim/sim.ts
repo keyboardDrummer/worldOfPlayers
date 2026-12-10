@@ -125,6 +125,8 @@ export interface PlayerInput {
   sense: boolean;
   /** Pressed this tick: attack with the weapon, or raise the shield. */
   use: boolean;
+  /** Held down: keep the shield raised for as long as it is held. */
+  hold?: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
   aim?: number;
   /** How far away a bow shot should come down (meters). */
@@ -527,8 +529,9 @@ export class Sim {
     // Picking means crouching: slow walk only. Swinging, drawing and blocking slow you too.
     const picking = p.pickTarget !== null;
     let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
-    if (p.item === 'shield') speed *= ANGEL_SPEED_BOOST;
-    if (p.action) speed *= p.action.kind === 'block' ? 0.4 : 0.5;
+    // An angel is quick, but walks at normal speed behind a raised shield.
+    if (p.item === 'shield' && p.action?.kind !== 'block') speed *= ANGEL_SPEED_BOOST;
+    if (p.action && p.action.kind !== 'block') speed *= 0.5;
     if (p.ghost) speed = WALK_SPEED * GHOST_SPEED;
     if (moving && !p.ghost) {
       // Uphill is slower, downhill a little faster.
@@ -756,6 +759,11 @@ export class Sim {
     // A drawn bow and a raised shield follow the aim; a swing is committed.
     if (a.kind !== 'swing' && input.aim !== undefined) p.facing = input.aim;
     if (a.kind === 'block') {
+      if (input.hold && p.item === 'shield') {
+        // Held: the shield stays up; the pause before raising it again starts on letting go.
+        a.end = Math.max(a.end, this.time + 0.05);
+        p.readyAt = Math.max(p.readyAt, a.end + BLOCK_COOLDOWN - BLOCK_TIME);
+      }
       if (this.time >= a.end) p.action = null;
       else this.shieldBash(p);
       return;

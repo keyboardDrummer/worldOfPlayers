@@ -34,10 +34,16 @@ export class HumanInput {
       if (!this.enabled) return;
       // With the mouse locked, a left click attacks or raises the shield.
       if (document.pointerLockElement === canvas) {
-        if (e.button === 0) this.pressed.add('Mouse0');
+        if (e.button === 0) {
+          this.pressed.add('Mouse0');
+          this.keys.add('Mouse0');
+        }
       } else dragging = true;
     });
-    window.addEventListener('mouseup', () => (dragging = false));
+    window.addEventListener('mouseup', (e) => {
+      dragging = false;
+      if (e.button === 0) this.keys.delete('Mouse0');
+    });
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== canvas && !dragging) return;
       view.cameraYaw -= e.movementX * 0.0025;
@@ -86,6 +92,7 @@ export class HumanInput {
       interact: k('KeyE') || k('Space'),
       sense: this.consume('KeyQ'),
       use: this.consume('KeyF') || this.consume('Mouse0'),
+      hold: k('KeyF') || k('Mouse0'),
       // Attacks and blocks go where the camera looks.
       aim: yaw,
     };
