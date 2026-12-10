@@ -27,50 +27,56 @@ import { sightRange } from './skills';
  * stamina, and they act only through the same PlayerInput a keyboard produces.
  * Their reactions with a shield are not perfect: each attack gets one roll.
  */
+/**
+ * What a bot likes best. It still goes for whatever earns Prestige closest by,
+ * but its favourite counts as this much closer: a fighter walks a bit further
+ * for a devil totem, yet skips one that is really far away.
+ */
+export type Role = 'builder' | 'fighter' | 'guardian';
+
+export const ROLE_PREFERENCE: Record<Role, { hunt: number; devil: number; angel: number }> = {
+  builder: { hunt: 1.6, devil: 0.8, angel: 0.9 },
+  fighter: { hunt: 1, devil: 1.7, angel: 0.8 },
+  guardian: { hunt: 1, devil: 0.7, angel: 1.7 },
+};
+
 export interface Personality {
-  /** Starts hunts of its own when a spot is free. */
-  startsHunts: boolean;
-  /** 0..1: how likely it is to join a hunt someone else started. */
-  joinChance: number;
+  role: Role;
   /** Sprints even close to flowers, so it tramples some. */
   careless?: boolean;
-  /** 0..1: how keen it is on the devil's quest (weapons). */
-  devil?: number;
-  /** 0..1: how keen it is on the angel's quest (a shield). */
-  angel?: number;
   /** 0..1: chance to raise the shield in time against an attack. */
   reflex?: number;
 }
 
-type Mode = 'claim' | 'wait' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost';
+/** Where a bot is headed for Prestige. */
+type Goal = { kind: 'hunt'; spot: HuntSpot } | { kind: 'totem'; totem: Totem };
+
+type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
-const QUEST_THINK_INTERVAL = 4;
+/** How often a bot reconsiders where to go. */
+const GOAL_INTERVAL = 1.5;
 
 export class BotBrain {
-  mode: Mode = 'wait';
+  mode: Mode = 'claim';
   /** Flowers this bot knows about: seen or sensed. */
   readonly known = new Map<number, Vec2>();
   targetFlower: number | null = null;
   waypoint: Vec2 | null = null;
   /** The hunt spot this bot is playing at or heading for. */
   spot: HuntSpot | null = null;
-  /** The totem it is walking to, for a quest or to revive. */
-  totemGoal: number | null = null;
+  /** Where it is headed for Prestige. */
+  goal: Goal | null = null;
+  private goalTimer = 0;
   /** Who it is after during a quest. */
   targetPlayer: number | null = null;
   private visited = new Set<number>();
   private gameId = -1;
-  private joins = new Map<number, boolean>();
-  restUntil: number;
   private thinkTimer = 0;
-  private questTimer: number;
   private stuckTimer = 0;
   private lastPos: Vec2;
   private detour: { pos: Vec2; until: number } | null = null;
-  private loiter: Vec2 = v(0, 0);
-  private loiterArena = -1;
   /** One reaction roll per incoming attack: swing (attacker id + start) or arrow id. */
   private reactions = new Map<string, boolean>();
   private strafe = 1;
@@ -87,9 +93,6 @@ export class BotBrain {
     private readonly nav: NavGrid,
   ) {
     this.lastPos = { ...player.pos };
-    // Give the human a head start before any bot starts a hunt or takes a quest.
-    this.restUntil = rng.range(12, 25);
-    this.questTimer = rng.range(8, 20);
   }
 
   update(dt: number) {
@@ -102,11 +105,7 @@ export class BotBrain {
       this.perceive();
       this.checkStuck();
     }
-    this.questTimer -= dt;
-    if (this.questTimer <= 0) {
-      this.questTimer = QUEST_THINK_INTERVAL;
-      this.considerQuest();
-    }
+    this.goalTimer -= dt;
 
     this.mode = this.chooseMode();
     switch (this.mode) {
@@ -122,22 +121,9 @@ export class BotBrain {
       case 'angel':
         this.angel(input);
         break;
-      case 'claim': {
-        const c = this.spot!.arena.center;
-        this.moveTo(input, c, dist(p.pos, c) > 30 && p.stamina > 2);
-        if (dist(p.pos, c) < CLAIM_RANGE - 0.4) input.interact = true;
+      case 'claim':
+        this.claim(input);
         break;
-      }
-      case 'wait': {
-        const a = this.spot!.arena;
-        if (this.loiterArena !== a.id) {
-          // Wait at the edge of the nearest hunt spot.
-          this.loiterArena = a.id;
-          this.loiter = this.sim.world.findLand(this.rng, a.center, a.radius + 3, a.radius + 9);
-        }
-        if (dist(p.pos, this.loiter) > 1.5) this.moveTo(input, this.loiter, false);
-        break;
-      }
       case 'hunt':
         this.hunt(input);
         break;
@@ -148,90 +134,113 @@ export class BotBrain {
   }
 
   private chooseMode(): Mode {
-    const sim = this.sim;
     const p = this.player;
     if (p.ghost) return 'ghost';
     if (p.item === 'sword' || p.item === 'bow') return 'devil';
     if (p.item === 'shield') return 'angel';
-    if (this.totemGoal !== null) {
-      const t = this.totem(this.totemGoal);
-      if (t && t.readyAt <= sim.time && !p.quest) return 'totem';
-      this.totemGoal = null;
+    if (this.goalTimer <= 0 || !this.goalValid()) {
+      this.goalTimer = GOAL_INTERVAL;
+      this.goal = this.chooseGoal(true);
     }
+    const g = this.goal;
+    if (g?.kind === 'totem') return 'totem';
+    if (g?.kind === 'hunt') {
+      this.setSpot(g.spot);
+      return g.spot.game ? 'hunt' : 'claim';
+    }
+    return 'claim';
+  }
 
-    // Decide once per hunt whether to join it.
+  private goalValid(): boolean {
+    const g = this.goal;
+    if (!g) return false;
+    if (g.kind === 'totem') return g.totem.readyAt <= this.sim.time && !this.player.quest;
+    return this.sim.hunts.includes(g.spot);
+  }
+
+  /**
+   * The closest way to earn Prestige, with the bot's favourite counting as closer.
+   * The current goal gets a bonus so bots do not dither between two options.
+   */
+  private chooseGoal(withTotems: boolean): Goal | null {
+    const sim = this.sim;
+    const p = this.player;
+    const pref = ROLE_PREFERENCE[this.personality.role];
+    const cur = this.goal;
+    let best: Goal | null = null;
+    let bestCost = Infinity;
     for (const h of sim.hunts) {
-      const g = h.game;
-      if (!g || this.joins.has(g.id)) continue;
-      const far = dist(p.pos, h.arena.center) > 100;
-      this.joins.set(g.id, g.startedBy === p.id || this.rng.next() < this.personality.joinChance * (far ? 0.4 : 1));
-    }
-    if (!(this.spot?.game && this.joins.get(this.spot.game.id))) {
-      this.spot = sim.nearestHunt(p.pos, (h) => !!h.game && !!this.joins.get(h.game.id)) ?? null;
-    }
-    if (this.spot?.game) {
-      if (this.spot.game.id !== this.gameId) {
-        this.gameId = this.spot.game.id;
-        this.known.clear();
-        this.visited.clear();
-        this.targetFlower = null;
-        this.waypoint = null;
-      }
-      return 'hunt';
-    }
-    if (this.personality.startsHunts && sim.time >= this.restUntil) {
-      const free = sim.nearestHunt(p.pos, (h) => !h.game && sim.time >= h.freeAt);
-      if (free) {
-        this.spot = free;
-        return 'claim';
+      const a = h.arena;
+      const d = Math.max(0, dist(p.pos, a.center) - (h.game ? a.radius : 0));
+      let cost = (d + 5) / pref.hunt;
+      if (h.game) {
+        const left = h.game.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
+        if (left <= 3) cost *= 2; // nearly picked clean
+      } else if (sim.time < h.freeAt) cost *= 1.2; // free again in a moment
+      if (cur?.kind === 'hunt' && cur.spot === h) cost *= h.game && sim.isHunting(p) ? 0.4 : 0.8;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { kind: 'hunt', spot: h };
       }
     }
-    this.spot = sim.nearestHunt(p.pos) ?? sim.hunts[0];
-    return 'wait';
+    if (withTotems && !p.quest) {
+      const armed = sim.players.some((q) => q !== p && !q.ghost && (q.item === 'sword' || q.item === 'bow'));
+      for (const t of sim.totems) {
+        if (t.kind === 'revive' || t.readyAt > sim.time) continue;
+        let k = pref[t.kind];
+        if (t.kind === 'angel' && !armed) k *= 0.6; // nobody to disarm yet
+        let cost = (dist(p.pos, t.pos) + 5) / k;
+        if (cur?.kind === 'totem' && cur.totem === t) cost *= 0.8;
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { kind: 'totem', totem: t };
+        }
+      }
+    }
+    return best;
   }
 
-  /** Called by the director when a game ends. */
-  onGameEnded(startedBy: number, endedAt: number) {
-    if (!this.personality.startsHunts) return;
-    // Bots that just started a hunt wait longer, so others (and the human) get to start one.
-    const rest = startedBy === this.player.id ? this.rng.range(20, 35) : this.rng.range(5, 15);
-    this.restUntil = Math.max(this.restUntil, endedAt + rest);
+  private setSpot(h: HuntSpot) {
+    this.spot = h;
+    const id = h.game?.id ?? -1;
+    if (id !== this.gameId) {
+      this.gameId = id;
+      this.known.clear();
+      this.visited.clear();
+      this.targetFlower = null;
+      this.waypoint = null;
+    }
   }
 
-  private totem(id: number): Totem | undefined {
-    return this.sim.totems.find((t) => t.id === id);
+  /** Walk to a free hunt spot's marker and start the hunt there. */
+  private claim(input: PlayerInput) {
+    const p = this.player;
+    const spot = this.spot ?? this.sim.nearestHunt(p.pos)!;
+    const c = spot.arena.center;
+    const d = dist(p.pos, c);
+    if (d > CLAIM_RANGE - 0.6) this.moveTo(input, c, d > 30 && p.stamina > 2);
+    else input.interact = true;
   }
+
+  /** With nobody to fight right now, a quest holder gathers flowers at the best hunt spot. */
+  private gather(input: PlayerInput) {
+    const g = this.chooseGoal(false);
+    if (g?.kind !== 'hunt') return;
+    this.goal = g;
+    this.setSpot(g.spot);
+    if (g.spot.game) this.hunt(input);
+    else this.claim(input);
+  }
+
+
 
   // ---- quests, fighting and reviving ----------------------------------------
 
-  /** Now and then, walk to a devil or angel totem nearby and take its quest. */
-  private considerQuest() {
-    const sim = this.sim;
-    const p = this.player;
-    if (p.ghost || p.quest || this.totemGoal !== null) return;
-    // Busy in a flower hunt: much less likely to walk away from it.
-    const busy = this.mode === 'hunt' && sim.isHunting(p) ? 0.12 : 1;
-    for (const t of sim.totems) {
-      if (t.kind === 'revive' || t.readyAt > sim.time) continue;
-      const far = dist(p.pos, t.pos) > 140 ? 0.4 : 1;
-      let keen = (t.kind === 'devil' ? this.personality.devil : this.personality.angel) ?? 0;
-      // Angels are wanted while someone is out there with a weapon.
-      if (t.kind === 'angel' && sim.players.some((q) => q.item === 'sword' || q.item === 'bow')) keen = Math.min(1, keen * 3);
-      if (this.rng.next() < keen * 0.7 * busy * far) {
-        this.totemGoal = t.id;
-        return;
-      }
-    }
-  }
-
   private goToTotem(input: PlayerInput) {
-    const t = this.totem(this.totemGoal!)!;
+    const t = (this.goal as { totem: Totem }).totem;
     const d = dist(this.player.pos, t.pos);
     this.moveTo(input, t.pos, d > 15 && this.player.stamina > 2);
-    if (d < TOTEM_RANGE - 0.3) {
-      input.interact = true;
-      this.totemGoal = null;
-    }
+    if (d < TOTEM_RANGE - 0.3) input.interact = true;
   }
 
   private revive(input: PlayerInput) {
@@ -281,9 +290,8 @@ export class BotBrain {
     const p = this.player;
     const q = this.pickVictim();
     if (!q) {
-      // Nobody around: roam toward the nearest hunt spot, where players gather.
-      const h = sim.nearestHunt(p.pos);
-      if (h) this.moveTo(input, h.arena.center, false);
+      // Nobody around: gather flowers meanwhile, where other players will come.
+      this.gather(input);
       return;
     }
     const d = dist(p.pos, q.pos);
@@ -339,9 +347,8 @@ export class BotBrain {
       }
     }
     if (!best) {
-      // Nobody armed: keep watch at the nearest hunt spot.
-      const h = sim.nearestHunt(p.pos);
-      if (h && dist(p.pos, h.arena.center) > 8) this.moveTo(input, h.arena.center, false);
+      // Nobody armed: gather flowers while keeping watch.
+      this.gather(input);
       return;
     }
     this.targetPlayer = best.id;
@@ -396,7 +403,7 @@ export class BotBrain {
   private perceive() {
     const sim = this.sim;
     const p = this.player;
-    if (this.mode !== 'hunt' || !this.spot?.game) {
+    if (!this.spot?.game) {
       this.known.clear();
       return;
     }
@@ -534,7 +541,7 @@ export class BotBrain {
     const obstacles = [
       ...this.sim.world.obstaclesNear(p.pos, 4).map((o) => ({ pos: o.pos, r: o.radius })),
       ...this.sim.hunts.filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
-      ...this.sim.totems.filter((t) => dist(t.pos, p.pos) < 6 && t.id !== this.totemGoal).map((t) => ({ pos: t.pos, r: 0.55 })),
+      ...this.sim.totems.filter((t) => dist(t.pos, p.pos) < 6 && !(this.goal?.kind === 'totem' && this.goal.totem === t)).map((t) => ({ pos: t.pos, r: 0.55 })),
     ];
     for (const o of obstacles) {
       const rel = sub(o.pos, p.pos);
@@ -570,7 +577,6 @@ export class BotBrain {
 /** Owns all bot brains and tells them when a game ends. */
 export class AIDirector {
   readonly brains: BotBrain[] = [];
-  private seenResults = 0;
   private readonly rng: Rng;
   readonly nav: NavGrid;
 
@@ -589,10 +595,6 @@ export class AIDirector {
   }
 
   update(dt: number) {
-    while (this.seenResults < this.sim.results.length) {
-      const r = this.sim.results[this.seenResults++];
-      for (const b of this.brains) b.onGameEnded(r.startedBy, r.endedAt);
-    }
     for (const b of this.brains) b.update(dt);
   }
 

@@ -339,7 +339,7 @@ describe('AI players', () => {
     expect(sim.results.some((r) => Object.keys(r.picks).length > 1)).toBe(true);
   });
 
-  it('bots take quests, fight, block, and come back from the dead', () => {
+  it('bots never idle: they take quests, fight, block, and come back from the dead', () => {
     const sim = new Sim(new World(7), 5);
     const ai = new AIDirector(sim, 11);
     const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
@@ -349,10 +349,22 @@ describe('AI players', () => {
       seen[type] = (seen[type] ?? 0) + 1;
       log(type, ...rest);
     };
+    // How long each bot has been standing idle (not moving, picking or fighting).
+    const idle = new Map<number, number>();
+    let longestIdle = 0;
     run(sim, 900, () => {
       ai.update(DT);
       human.pos = v(150, 150); // out of the way
+      for (const p of sim.players) {
+        if (p.isHuman) continue;
+        const still = Math.hypot(p.vel.x, p.vel.z) < 0.3 && p.pickTarget === null && !p.action;
+        const t = still ? (idle.get(p.id) ?? 0) + DT : 0;
+        idle.set(p.id, t);
+        longestIdle = Math.max(longestIdle, t);
+      }
     });
+    // Bots always head somewhere to earn Prestige.
+    expect(longestIdle).toBeLessThan(3);
     const bots = sim.players.filter((p) => !p.isHuman);
     expect(seen.quest).toBeGreaterThan(3);
     expect(seen.kill).toBeGreaterThan(2);

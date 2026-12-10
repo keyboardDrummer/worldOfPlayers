@@ -84,15 +84,18 @@ Because there is only one human tester, the game adds AI players (`src/sim/ai.ts
 rules: they only know flowers they have seen or sensed, they use the same speeds, stamina and abilities, and
 they act only through the same input a keyboard produces.
 
-Everyone plays for themselves. Each AI player has its own build and personality: Bram is a keen all-rounder who
-likes the angel's quest, Ilse is a fast runner who never starts hunts but loves to join them and to take the devil's
-quest, Joost relies on Sixth sense and has quick shield reflexes, Noor has sharp eyes and slow legs, Fenna is a
-careful searcher, and Tijs is a careless sprinter who tramples flowers and likes a fight.
-AI players walk to the hunt spots (finding their way over bridges), start hunts when a spot is free (after giving
-you a head start), and usually join hunts that others start, yours included. Now and then they walk to a quest
-totem. With a sword they close in and swing, with a bow they keep their distance and lead their shots, with a
-shield they go after armed players. Their blocks are not perfect: each attack gets one roll against their
-reflexes. As ghosts they walk to the nearest revival totem.
+Everyone plays for themselves, and a bot never waits around: it always heads for the closest way to earn
+Prestige, which is a running flower hunt, a free hunt spot to start, or a devil or angel totem. Each bot has a role
+that makes its favourite count as closer (`ROLE_PREFERENCE` in `src/sim/ai.ts`). A **fighter** walks a bit further
+for a devil totem, a **guardian** for an angel totem, and a **builder** for flowers, but none of them walks across
+the map for it when something else is much nearer. Bots in a hunt stick with it until it is nearly picked clean.
+
+Bram (guardian) is a steady all-rounder, Ilse (fighter) is a fast runner, Joost (guardian) relies on Sixth sense
+and has quick shield reflexes, Noor (builder) has sharp eyes and slow legs, Fenna (builder) is a careful searcher,
+and Tijs (fighter) is a careless sprinter who tramples flowers. With a sword they close in and swing, with a bow
+they keep their distance and lead their shots, with a shield they go after armed players; with nobody to fight they
+gather flowers meanwhile. Their blocks are not perfect: each attack gets one roll against their reflexes. As
+ghosts they walk to the nearest revival totem.
 
 The number of AI players is chosen on the start screen.
 
