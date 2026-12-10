@@ -49,14 +49,15 @@ export const HUNT_SPOTS = 3;
 // ---- totems, quests and combat ------------------------------------------------
 export const TOTEM_RANGE = 2.5;
 export const QUEST_SECONDS = 60;
-export const PRESTIGE_PER_KILL = 20;
+export const PRESTIGE_PER_KILL = 40;
 /** Disarming a devil is the big prize: harder and braver than a kill. */
-export const PRESTIGE_PER_DISARM = 50;
+export const PRESTIGE_PER_DISARM = 60;
 /** A devil or angel totem returns somewhere else this long after its quest was taken. */
-export const QUEST_TOTEM_RESPAWN = 30;
+export const QUEST_TOTEM_RESPAWN = 15;
 /** A revival totem disappears when used and appears somewhere else after this long. */
 export const REVIVE_TOTEM_RESPAWN = 3;
-export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 1, angel: 1, revive: 4 };
+/** Devils outnumber angels: fights should be common. */
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 3, angel: 1, revive: 4 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
 /** Ghosts float quickly, so the walk to a revival totem does not take ages. */

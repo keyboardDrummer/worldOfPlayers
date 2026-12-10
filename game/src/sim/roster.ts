@@ -117,7 +117,7 @@ export function botProfiles(n: number): BotProfile[] {
 export function worldOptionsFor(bots: number) {
   return {
     huntSpots: 3 + Math.floor(bots / 8),
-    totems: { devil: 1 + Math.floor(bots / 15), angel: 1 + Math.floor(bots / 15), revive: 4 + Math.floor(bots / 10) },
+    totems: { devil: 3 + Math.floor(bots / 6), angel: 1 + Math.floor(bots / 15), revive: 4 + Math.floor(bots / 8) },
   };
 }
 

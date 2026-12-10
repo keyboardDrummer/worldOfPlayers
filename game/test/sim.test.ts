@@ -253,10 +253,11 @@ describe('totems, quests and combat', () => {
     run(sim, BOW_DRAW + 0.05);
     expect(sim.arrows.length).toBe(1);
     const arrow = sim.arrows[0];
-    const startY = arrow.y;
-    run(sim, 0.2);
-    expect(arrow.y).toBeGreaterThan(startY); // it rises first
-    run(sim, 12 / ARROW_SPEED);
+    // It climbs faster than the straight line to the target would: an arc.
+    const endY = world.groundAt(b.pos) + 1.1;
+    const remaining = (12 - arrow.traveled) / ARROW_SPEED;
+    expect(arrow.vy).toBeGreaterThan((endY - arrow.y) / remaining + 1);
+    run(sim, 0.2 + 12 / ARROW_SPEED);
     expect(b.ghost).toBe(true);
 
     // Aimed much further: it sails over the head of someone close by.

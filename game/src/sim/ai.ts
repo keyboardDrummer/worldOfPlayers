@@ -35,9 +35,10 @@ import { sightRange } from './skills';
 export type Role = 'builder' | 'fighter' | 'guardian';
 
 export const ROLE_PREFERENCE: Record<Role, { hunt: number; devil: number; angel: number }> = {
-  builder: { hunt: 1.6, devil: 0.8, angel: 0.9 },
-  fighter: { hunt: 1, devil: 1.7, angel: 0.8 },
-  guardian: { hunt: 1, devil: 0.7, angel: 1.7 },
+  // Devil quests pay well, so everyone likes them a bit; fighters love them.
+  builder: { hunt: 1.4, devil: 1.3, angel: 0.9 },
+  fighter: { hunt: 1, devil: 2.6, angel: 0.8 },
+  guardian: { hunt: 1, devil: 1.1, angel: 1.8 },
 };
 
 export interface Personality {
@@ -71,6 +72,8 @@ export class BotBrain {
   private goalTimer = 0;
   private retarget = true;
   private sprintUntil = 0;
+  /** The revival totem a ghost is walking to. */
+  reviveTarget: number | null = null;
   /** How many others are at or headed for a place (set by the director). */
   crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
@@ -259,17 +262,19 @@ export class BotBrain {
     const sim = this.sim;
     const p = this.player;
     // The nearest revival totem; if none is there right now, wait where one will be.
+    // Each totem revives one ghost and then moves, so avoid one other ghosts are racing for.
     let best: Totem | undefined;
     let bestD = Infinity;
     for (const t of sim.totems) {
       if (t.kind !== 'revive') continue;
-      const d = dist(p.pos, t.pos) + (t.readyAt > sim.time ? 40 : 0);
+      const d = dist(p.pos, t.pos) + (t.readyAt > sim.time ? 40 : 0) + 35 * this.crowd(`r${t.id}`, this);
       if (d < bestD) {
         bestD = d;
         best = t;
       }
     }
     if (!best) return;
+    this.reviveTarget = best.id;
     const d = dist(p.pos, best.pos);
     if (d > TOTEM_RANGE - 0.5) this.moveTo(input, best.pos, false);
     else input.interact = true;
@@ -621,11 +626,13 @@ export class AIDirector {
     const goalOf = new Map<number, string>();
     for (const b of this.brains) {
       const g = b.goal;
-      if (g && !b.player.ghost) goalOf.set(b.player.id, g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`);
+      if (b.player.ghost) {
+        if (b.reviveTarget !== null) goalOf.set(b.player.id, `r${b.reviveTarget}`);
+      } else if (g) goalOf.set(b.player.id, g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`);
     }
     for (const p of sim.players) {
-      if (p.ghost) continue;
       const goal = goalOf.get(p.id);
+      if (p.ghost && !goal) continue;
       if (goal) {
         bump(goal);
         continue;
@@ -642,7 +649,9 @@ export class AIDirector {
     brain.crowd = (key, self) => {
       const n = this.crowdCounts.get(key) ?? 0;
       const g = self.goal;
-      const mine = g && (g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`) === key;
+      const mine = self.player.ghost
+        ? key === `r${self.reviveTarget}`
+        : g && (g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`) === key;
       return Math.max(0, n - (mine ? 1 : 0));
     };
     this.brains.push(brain);
