@@ -7,4 +7,4 @@
 
 ## Prototypes
 
-- [Flower hunt](game/README.md): a playable 3D prototype of the first sport game, with AI teammates and rivals.
+- [Flower hunt and Pigeon shoot](game/README.md): a playable 3D prototype of the first two sport games, with AI rivals.

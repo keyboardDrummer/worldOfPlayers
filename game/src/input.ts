@@ -8,7 +8,7 @@ export class HumanInput {
   private pressed = new Set<string>();
   enabled = false;
 
-  constructor(private readonly view: WorldView) {
+  constructor(readonly view: WorldView) {
     window.addEventListener('keydown', (e) => {
       if (!this.enabled || e.target instanceof HTMLInputElement) return;
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
@@ -41,7 +41,8 @@ export class HumanInput {
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== canvas && !dragging) return;
       view.cameraYaw -= e.movementX * 0.0025;
-      view.cameraPitch = Math.max(0.05, Math.min(1.3, view.cameraPitch + e.movementY * 0.002));
+      // Past level the camera tilts up (negative pitch), to look and aim up into the trees.
+      view.cameraPitch = Math.max(-0.95, Math.min(1.3, view.cameraPitch + e.movementY * 0.002));
     });
     canvas.addEventListener(
       'wheel',
@@ -69,6 +70,9 @@ export class HumanInput {
     // Arrow keys turn the camera for players without a mouse.
     if (k('ArrowLeft')) this.view.cameraYaw += dt * 2;
     if (k('ArrowRight')) this.view.cameraYaw -= dt * 2;
+    // R and V tilt the view up and down, also for aiming without a mouse.
+    if (k('KeyR')) this.view.cameraPitch = Math.max(-0.95, this.view.cameraPitch - dt * 1.2);
+    if (k('KeyV')) this.view.cameraPitch = Math.min(1.3, this.view.cameraPitch + dt * 1.2);
     const fwd = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0);
     const side = (k('KeyD') ? 1 : 0) - (k('KeyA') ? 1 : 0);
     const yaw = this.view.cameraYaw;

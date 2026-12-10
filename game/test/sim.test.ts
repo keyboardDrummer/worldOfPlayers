@@ -18,6 +18,7 @@ import {
   Player,
   Totem,
   FLOWERS_PER_GAME,
+  GameResult,
   PICK_TIME,
   PRESTIGE_PER_FLOWER,
   Sim,
@@ -362,23 +363,22 @@ describe('landscape', () => {
 
 describe('AI players', () => {
   it('bots start hunts, join each other and pick flowers without a human playing', () => {
-    const sim = new Sim(world, 5);
-    const ai = new AIDirector(sim, 11);
-    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
-    human.pos = v(60, 60); // the human stays out of it
-    run(sim, 400, () => ai.update(DT));
-    const finished = sim.results.filter((r) => r.reason !== 'abandoned');
+    // Two games, since who happens to meet whom is a matter of chance.
+    const results: GameResult[] = [];
+    for (const seed of [5, 6]) {
+      const sim = new Sim(world, seed);
+      const ai = new AIDirector(sim, 11);
+      const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
+      human.pos = v(60, 60); // the human stays out of it
+      run(sim, 400, () => ai.update(DT));
+      results.push(...sim.results);
+    }
+    const finished = results.filter((r) => r.sport === 'flowers' && r.reason !== 'abandoned');
     const picked = finished.reduce((n, r) => n + r.picked, 0);
-    console.log(
-      sim.results
-        .map((r) => `${r.picked} picked, ${r.trampled} trampled (${r.reason}): ` +
-          Object.entries(r.picks).map(([id, n]) => `${sim.player(Number(id))!.name} ${n}`).join(', '))
-        .join('\n'),
-    );
-    expect(finished.length).toBeGreaterThanOrEqual(2);
+    expect(finished.length).toBeGreaterThanOrEqual(4);
     expect(picked / finished.length).toBeGreaterThan(6);
-    // Hunts are shared: in some hunt more than one player picked.
-    expect(sim.results.some((r) => Object.keys(r.picks).length > 1)).toBe(true);
+    // Games are shared: in some hunt or shoot more than one player scored.
+    expect(results.some((r) => Object.keys(r.picks).length > 1)).toBe(true);
   });
 
   it('bots never idle: they take quests, fight, block, and come back from the dead', () => {

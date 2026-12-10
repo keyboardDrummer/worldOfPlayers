@@ -119,7 +119,7 @@ export function worldOptionsFor(bots: number) {
   // About a dozen flower spots is all the map holds, whatever the crowd.
   return {
     huntSpots: HUNT_SPOTS,
-    totems: { ...TOTEM_COUNTS, revive: 4 + Math.floor(bots / 8) },
+    totems: { ...TOTEM_COUNTS, revive: 5 + Math.floor(bots / 8) },
   };
 }
 

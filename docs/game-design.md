@@ -226,7 +226,7 @@ Priority is a mix of how simple the game is to build and how well it shows off t
 | Priority | Game | How it plays | Main skills | How others can mess with it |
 | --- | --- | --- | --- | --- |
 | 1 | Flower hunt (R) | Flowers are hidden around an orchard or meadow. Pick as many as you can before the timer runs out. | Sight, Sixth sense: quests, Running | Pick the flowers first, trample them, chase the picker off |
-| 2 | Pigeon shoot (R) | Pigeons sit on tree branches and fly off when startled. Hit as many as you can in a set time with bow or gun. | Ranged attack, Sneaking, Sight | Make noise to scare the pigeons off, shoot them first, shoot at the shooter |
+| 2 | Pigeon shoot (R) | Pigeons sit on tree branches and fly off when startled. Hit as many as you can in a set time with a catapult (a slingshot), whose stones cannot hurt players. Needs a much larger area than a flower hunt, because you shoot from a distance. | Ranged attack, Sneaking, Sight | Make noise to scare the pigeons off, shoot them first, shoot at the shooter |
 | 3 | Checkpoint race | Run a marked course through checkpoints against the clock. | Running, Climbing, Jumping and landing, Endurance | Block paths, knock runners off ledges, place traps |
 | 4 | Hide and seek | One player hides in the arena; the others have a set time to find them. | Hiding, Sneaking, Sight, Hearing | Give away the hider's spot, or hunt the seekers |
 | 5 | Climbing tower | Reach the top of a tall tower or cliff the fastest. | Climbing, Endurance | Shoot climbers, cut ropes, drop things from above |

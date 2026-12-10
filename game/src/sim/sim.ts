@@ -19,6 +19,7 @@ import {
   Skills,
   WALK_SPEED,
   hiddenSightRange,
+  pigeonSightRange,
   senseCooldown,
   senseRange,
   sightRange,
@@ -56,8 +57,8 @@ export const PRESTIGE_PER_DISARM = 60;
 export const QUEST_TOTEM_RESPAWN = 15;
 /** A revival totem disappears when used and appears somewhere else after this long. */
 export const REVIVE_TOTEM_RESPAWN = 3;
-/** Devils outnumber angels: fights should be common. */
-export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 4, angel: 2, revive: 4 };
+/** Devils outnumber angels: fights should be common. Enough revival totems that a ghost anywhere, the pigeon shoots included, has one within reach. */
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 4, angel: 2, revive: 5 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
 /** Ghosts float quickly, so the walk to a revival totem does not take ages. */
@@ -109,8 +110,41 @@ export const BLOCK_ARC = 1.3;
 /** Raising the shield into an armed player this close disarms them. */
 export const BASH_RANGE = 0.6;
 
+// ---- pigeon shoots --------------------------------------------------------------
+/** How many pigeon shoot spots exist at once. Each moves after its shoot ends. */
+export const SHOOT_SPOTS = 3;
+export const SHOOT_DURATION = 75;
+export const PIGEONS_PER_SHOOT = 18;
+/** A pigeon sitting in a tree is the easy shot; one in flight pays far more. */
+export const PRESTIGE_PER_PIGEON = 10;
+export const PRESTIGE_PER_FLYING_PIGEON = 20;
+/** Pigeons fly this fast (m/s) from tree to tree. */
+export const PIGEON_SPEED = 8;
+export const PIGEON_HIT_RADIUS = 0.6;
+/** A sprinting player flushes perched pigeons this far away. */
+export const STARTLE_SPRINT = 10;
+/** Walking right under a tree flushes them too; standing still or creeping does not. */
+export const STARTLE_WALK = 3.5;
+/** A stone or arrow passing this close flushes a pigeon. */
+export const STARTLE_SHOT = 1.8;
+/** When a hit pigeon falls, the others this close fly off. */
+export const STARTLE_HIT = 4;
+/** Chance that a flushed pigeon leaves the shoot for good instead of moving to another tree. */
+export const PIGEON_FLEE_CHANCE = 0.3;
+/**
+ * A catapult (a hand slingshot) for the pigeon shoot. It is quick to draw, and its
+ * stones are harmless to players: sport is not a fight.
+ */
+export const CATAPULT_DRAW = 0.45;
+export const CATAPULT_COOLDOWN = 1.0;
+/** Shots aimed at something high can be close by. */
+export const HIGH_SHOT_MIN_RANGE = 2;
+/** A borrowed catapult is handed back when you walk this far out of the shoot area. */
+export const CATAPULT_LEASH = 6;
+
 export type TotemKind = 'devil' | 'angel' | 'revive';
-export type Item = 'sword' | 'bow' | 'shield';
+export type Item = 'sword' | 'bow' | 'shield' | 'catapult';
+export type Sport = 'flowers' | 'pigeons';
 export type QuestKind = 'devil' | 'angel';
 
 export const TRAMPLE_RADIUS = 0.6;
@@ -127,8 +161,10 @@ export interface PlayerInput {
   use: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
   aim?: number;
-  /** How far away a bow shot should come down (meters). */
+  /** How far away a bow or catapult shot should come down (meters). */
   aimDist?: number;
+  /** The height (above sea level) the shot should be at when it gets there. Defaults to chest height. */
+  aimY?: number;
   /** Optional facing override (radians). */
   face?: number;
 }
@@ -185,7 +221,7 @@ export interface Player {
   safeUntil: number;
   /** The last sword strike of a combo, and until when the next press continues it. */
   combo: { step: number; until: number } | null;
-  stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number };
+  stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number; pigeons: number };
   input: PlayerInput;
 }
 
@@ -224,6 +260,68 @@ export interface HuntSpot {
   freeAt: number;
 }
 
+export type PigeonState = 'perched' | 'flying' | 'hit' | 'fled';
+
+export interface Perch {
+  pos: Vec2;
+  /** Height above sea level. */
+  y: number;
+}
+
+export interface Pigeon {
+  id: number;
+  gameId: number;
+  state: PigeonState;
+  pos: Vec2;
+  y: number;
+  /** Index in world.trees of the tree it sits in or flies to. */
+  tree: number;
+  /** A flight goes from one perch to the next (or away, when leaving). */
+  from: Perch;
+  to: Perch;
+  flyStart: number;
+  flyEnd: number;
+  leaving: boolean;
+  /** Who hit it, and when (it tumbles down). */
+  by: number | null;
+  hitAt: number;
+}
+
+/** Where a pigeon is at a given time: on its perch, or along its arcing flight. */
+export function pigeonAt(pg: Pigeon, t: number): Perch {
+  if (pg.state !== 'flying') return { pos: pg.pos, y: pg.y };
+  const k = Math.max(0, Math.min(1, (t - pg.flyStart) / Math.max(0.01, pg.flyEnd - pg.flyStart)));
+  const e = k * k * (3 - 2 * k);
+  const hop = 1.5 + 0.08 * dist(pg.from.pos, pg.to.pos);
+  return {
+    pos: add(pg.from.pos, scale(sub(pg.to.pos, pg.from.pos), e)),
+    y: pg.from.y + (pg.to.y - pg.from.y) * e + Math.sin(Math.PI * k) * hop,
+  };
+}
+
+export interface ShootGame {
+  id: number;
+  arenaId: number;
+  startedBy: number;
+  timeLeft: number;
+  pigeonIds: number[];
+  /** Indices in world.trees of the trees in the shoot area. */
+  trees: number[];
+  /** Pigeons hit in this shoot, and the Prestige they paid, per player id. */
+  hits: Record<number, number>;
+  earned: Record<number, number>;
+  hit: number;
+  fled: number;
+  emptyTime: number;
+}
+
+/** A place where pigeon shoots are played: a patch of trees with a marker stone. */
+export interface ShootSpot {
+  arena: Arena;
+  game: ShootGame | null;
+  freeAt: number;
+}
+
 export interface Totem {
   id: number;
   kind: TotemKind;
@@ -243,18 +341,26 @@ export interface Arrow {
   /** Vertical speed: arrows rise, then fall. */
   vy: number;
   traveled: number;
+  /** A catapult stone: it can hit pigeons, but is harmless to players. */
+  stone?: boolean;
 }
 
 export type EndReason = 'time' | 'cleared' | 'abandoned';
 
 export interface GameResult {
+  sport: Sport;
   gameId: number;
   arenaId: number;
   center: Vec2;
   startedBy: number;
+  /** Flowers picked, or pigeons hit, per player id. */
   picks: Record<number, number>;
+  /** Flowers picked, or pigeons hit. */
   picked: number;
+  /** Flowers trampled, or pigeons that flew off. */
   trampled: number;
+  /** Prestige earned per player id, when it is not a fixed amount per pick (pigeons). */
+  earned?: Record<number, number>;
   reason: EndReason;
   endedAt: number;
 }
@@ -276,7 +382,10 @@ export type EventType =
   | 'block'
   | 'kill'
   | 'disarm'
-  | 'revive';
+  | 'revive'
+  | 'sling'
+  | 'pigeon'
+  | 'flush';
 export interface SimEvent {
   /** Increases by one per event; never reused, even after old events are dropped. */
   seq: number;
@@ -288,6 +397,8 @@ export interface SimEvent {
   involves: number[];
   /** Where it happened, for sounds. */
   at?: Vec2;
+  /** How high it happened (above sea level), for things up in the air like a hit pigeon. */
+  y?: number;
 }
 
 const FLOWER_COLORS = [0xff5fa2, 0xffd23f, 0xb084ff, 0xff7b39, 0x6ad1ff, 0xffffff];
@@ -313,6 +424,9 @@ export class Sim {
   readonly flowers: Flower[] = [];
   /** The flower hunt spots. Each moves somewhere else after its hunt. */
   readonly hunts: HuntSpot[] = [];
+  /** The pigeon shoot spots. Each moves somewhere else after its shoot. */
+  readonly ranges: ShootSpot[] = [];
+  readonly pigeons: Pigeon[] = [];
   readonly totems: Totem[] = [];
   readonly arrows: Arrow[] = [];
   readonly results: GameResult[] = [];
@@ -324,12 +438,13 @@ export class Sim {
   private nextArenaId = 1;
   private nextTotemId = 1;
   private nextArrowId = 1;
+  private nextPigeonId = 1;
   private readonly rng: Rng;
 
   constructor(
     readonly world: World,
     seed = 1,
-    opts: { huntSpots?: number; totems?: Partial<Record<TotemKind, number>> } = {},
+    opts: { huntSpots?: number; shootSpots?: number; totems?: Partial<Record<TotemKind, number>> } = {},
   ) {
     this.rng = new Rng(seed);
     const first = world.firstArena;
@@ -339,6 +454,12 @@ export class Sim {
     for (let i = 1; i < spots; i++) {
       const a = this.findHuntSite(first.center, 45, world.halfSize * 1.4);
       if (a) this.hunts.push({ arena: a, game: null, freeAt: 0 });
+    }
+    // The first pigeon shoot is not far from the start; the others anywhere.
+    const shoots = opts.shootSpots ?? SHOOT_SPOTS;
+    for (let i = 0; i < shoots; i++) {
+      const a = i === 0 ? this.findShootSite(world.spawnPoint, 40, 130) : this.findShootSite(v(0, 0), 0, world.halfSize * 1.4);
+      if (a) this.ranges.push({ arena: a, game: null, freeAt: 0 });
     }
     const counts = { ...TOTEM_COUNTS, ...opts.totems };
     for (const kind of ['revive', 'devil', 'angel'] as TotemKind[]) {
@@ -394,7 +515,7 @@ export class Sim {
       readyAt: 0,
       safeUntil: 0,
       combo: null,
-      stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0 },
+      stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0, pigeons: 0 },
       input: emptyInput(),
     };
     this.players.push(player);
@@ -441,6 +562,70 @@ export class Sim {
     return !!this.claimable(p);
   }
 
+  /** The running pigeon shoot a player is taking part in (is in the area of), if any. */
+  rangeOf(p: Player): ShootSpot | undefined {
+    if (p.ghost) return undefined;
+    return this.ranges.find((r) => r.game && dist(p.pos, r.arena.center) <= r.arena.radius + 4);
+  }
+
+  /**
+   * The pigeon shoot marker a player stands at, if pressing E there does something:
+   * start a shoot at a free spot, or borrow a catapult at a running one.
+   */
+  rangeMarker(p: Player): ShootSpot | undefined {
+    if (p.ghost) return undefined;
+    return this.ranges.find((r) => {
+      if (dist(p.pos, r.arena.center) > CLAIM_RANGE) return false;
+      return r.game ? p.item === null : this.time >= r.freeAt;
+    });
+  }
+
+  nearestRange(pos: Vec2, filter: (r: ShootSpot) => boolean = () => true): ShootSpot | undefined {
+    let best: ShootSpot | undefined;
+    let bestD = Infinity;
+    for (const r of this.ranges) {
+      if (!filter(r)) continue;
+      const d = dist(pos, r.arena.center);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  pigeon(id: number): Pigeon | undefined {
+    return this.pigeons.find((pg) => pg.id === id);
+  }
+
+  /** Pigeons still in play: on a branch, or flying to another one. */
+  livePigeons(): Pigeon[] {
+    return this.pigeons.filter((pg) => pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving));
+  }
+
+  /**
+   * Whether a player can see a pigeon. One sitting in a tree is hard to make out
+   * among the leaves (Sight sets how far); one in flight is easy to spot.
+   */
+  canSeePigeon(p: Player, pg: Pigeon): boolean {
+    if (p.ghost || pg.state === 'fled') return false;
+    const d = dist(p.pos, pg.pos);
+    return pg.state === 'perched' ? d <= pigeonSightRange(p.skills) : d <= 70;
+  }
+
+  /**
+   * Whether a low shot from one point toward another passes no tree trunk or boulder
+   * on the way (the last couple of meters, up in the target's own tree, do not count).
+   */
+  clearShot(from: Vec2, to: Vec2): boolean {
+    const d = dist(from, to);
+    const dir = norm(sub(to, from));
+    for (let s = 0.8; s < d - 2; s += 0.5) {
+      if (this.world.obstaclesNear(add(from, scale(dir, s)), 0.15).length > 0) return false;
+    }
+    return true;
+  }
+
   /** The totem a player can use right now, if any. */
   usableTotem(p: Player): Totem | undefined {
     return this.totems.find((t) => {
@@ -465,18 +650,31 @@ export class Sim {
     return !p.ghost && this.time >= p.safeUntil;
   }
 
-  log(type: EventType, text: string, kind: EventKind, involves: number[], at?: Vec2) {
-    this.events.push({ seq: ++this.eventSeq, t: this.time, type, text, kind, involves, ...(at ? { at: { ...at } } : {}) });
+  log(type: EventType, text: string, kind: EventKind, involves: number[], at?: Vec2, y?: number) {
+    this.events.push({
+      seq: ++this.eventSeq,
+      t: this.time,
+      type,
+      text,
+      kind,
+      involves,
+      ...(at ? { at: { ...at } } : {}),
+      ...(y !== undefined ? { y } : {}),
+    });
     if (this.events.length > 200) this.events.splice(0, this.events.length - 200);
   }
 
   step(dt: number) {
     this.time += dt;
     for (const p of [...this.players]) this.stepPlayer(p, dt);
+    this.stepPigeons();
     this.stepArrows(dt);
     this.resolveCollisions();
     this.trample();
+    this.startlePigeons();
     for (const h of this.hunts) this.updateGame(h, dt);
+    for (const r of this.ranges) this.updateShoot(r, dt);
+    this.returnCatapults();
     for (const p of this.players) {
       p.input.sense = false;
       p.input.use = false;
@@ -498,13 +696,17 @@ export class Sim {
     if (input.sense && !p.ghost) this.useSense(p);
     if (input.use) this.use(p, input);
 
-    // Interact: revive or take a quest at a totem, start a hunt, otherwise pick.
+    // Interact: revive or take a quest at a totem, start a hunt or a shoot, borrow a catapult, otherwise pick.
     const totem = input.interact ? this.usableTotem(p) : undefined;
     const spot = input.interact && p.pickTarget === null ? this.claimable(p) : undefined;
+    const range = input.interact && !totem && !spot && p.pickTarget === null ? this.rangeMarker(p) : undefined;
     if (totem) {
       this.useTotem(p, totem);
     } else if (spot) {
       this.startGame(spot, p);
+    } else if (range) {
+      if (range.game) this.borrowCatapult(p);
+      else this.startShoot(range, p);
     } else if (input.interact && !p.ghost) {
       this.pick(p, dt);
     } else {
@@ -722,6 +924,7 @@ export class Sim {
       if (Math.abs(c.x) > lim || Math.abs(c.z) > lim) continue;
       if (w.blocked(c) || w.streamDistAt(c) < 4 || w.obstaclesNear(c, 2).length > 0) continue;
       if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
+      if (this.ranges.some((r) => dist(c, r.arena.center) < r.arena.radius * 0.6)) continue;
       if (!relax && this.totems.some((t) => dist(c, t.pos) < 25)) continue;
       return c;
     }
@@ -740,6 +943,8 @@ export class Sim {
       const c = p.combo && t <= p.combo.until && p.combo.step < 2 ? p.combo.step + 1 : 0;
       const windup = c === 0 ? SWORD_WINDUP : c === 1 ? SWORD_COMBO_WINDUP : SWORD_FINISHER_WINDUP;
       p.action = { kind: 'swing', start: t, end: t + windup, step: c };
+    } else if (p.item === 'catapult') {
+      p.action = { kind: 'draw', start: t, end: t + CATAPULT_DRAW };
     } else if (p.item === 'bow') {
       p.action = { kind: 'draw', start: t, end: t + BOW_DRAW };
       this.log('draw', `${p.name} draws the bow`, 'info', [p.id], p.pos);
@@ -770,9 +975,12 @@ export class Sim {
       this.moveBy(p, scale(fromHeading(p.facing), SWORD_LUNGE));
       this.log('swing', `${p.name} swings a sword`, 'info', [p.id], p.pos);
       this.strike(p, step);
+    } else if (p.item === 'catapult') {
+      p.readyAt = this.time + Math.max(0.2, CATAPULT_COOLDOWN - CATAPULT_DRAW);
+      this.shoot(p, input.aimDist, input.aimY, true);
     } else {
       p.readyAt = this.time + Math.max(0.3, BOW_COOLDOWN - BOW_DRAW);
-      this.shoot(p, input.aimDist);
+      this.shoot(p, input.aimDist, input.aimY);
     }
   }
 
@@ -781,19 +989,25 @@ export class Sim {
     return this.isBlocking(p) && Math.abs(angleDiff(heading(sub(from, p.pos)), p.facing)) <= BLOCK_ARC;
   }
 
-  /** Fires an arrow in an arc that comes down at the aimed distance. */
-  private shoot(p: Player, aimDist?: number) {
+  /**
+   * Fires an arrow (or a catapult stone) in an arc that is at the aimed height when it
+   * has flown the aimed distance: chest height by default, or up in a tree for a pigeon.
+   */
+  private shoot(p: Player, aimDist?: number, aimY?: number, stone = false) {
     const dir = fromHeading(p.facing);
-    const range = Math.min(ARROW_MAX_RANGE, Math.max(ARROW_MIN_RANGE, aimDist ?? ARROW_DEFAULT_RANGE));
-    const start = add(p.pos, scale(dir, PLAYER_RADIUS + 0.2));
     const y = this.world.groundAt(p.pos) + ARROW_LAUNCH_HEIGHT;
-    // Land at chest height where the aim comes down: y(T) = target, T = range / speed.
+    const high = aimY !== undefined && aimY > y + 1;
+    const min = high ? HIGH_SHOT_MIN_RANGE : ARROW_MIN_RANGE;
+    const range = Math.min(ARROW_MAX_RANGE, Math.max(min, aimDist ?? ARROW_DEFAULT_RANGE));
+    const start = add(p.pos, scale(dir, PLAYER_RADIUS + 0.2));
+    // y(T) = target, with T the time to fly the rest of the way.
     const land = add(p.pos, scale(dir, range));
-    const targetY = this.world.groundAt(land) + 1.1;
-    const T = range / ARROW_SPEED;
+    const targetY = aimY ?? this.world.groundAt(land) + 1.1;
+    const T = Math.max(0.05, (range - PLAYER_RADIUS - 0.2) / ARROW_SPEED);
     const vy = (targetY - y + 0.5 * ARROW_GRAVITY * T * T) / T;
-    this.arrows.push({ id: this.nextArrowId++, owner: p.id, pos: start, y, dir, vy, traveled: 0 });
-    this.log('shoot', `${p.name} shoots an arrow`, 'info', [p.id], p.pos);
+    this.arrows.push({ id: this.nextArrowId++, owner: p.id, pos: start, y, dir, vy, traveled: 0, ...(stone ? { stone: true } : {}) });
+    if (stone) this.log('sling', `${p.name} slings a stone`, 'info', [p.id], p.pos);
+    else this.log('shoot', `${p.name} shoots an arrow`, 'info', [p.id], p.pos);
   }
 
   private strike(p: Player, step = 0) {
@@ -836,11 +1050,16 @@ export class Sim {
         const ground = this.world.groundAt(a.pos);
         if (a.traveled > ARROW_MAX_RANGE * 1.6 || a.y < ground) gone = true; // stuck in the ground
         else if (a.y < ground + 4 && this.world.obstaclesNear(a.pos, 0.1).some((o) => dist(o.pos, a.pos) < o.radius)) gone = true;
+        else if (this.shotNearPigeons(a)) gone = true;
         else {
           for (const q of this.players) {
             if (q.id === a.owner || !this.canBeHit(q) || dist(q.pos, a.pos) > ARROW_HIT_RADIUS) continue;
             const feet = this.world.groundAt(q.pos);
             if (a.y < feet || a.y > feet + PLAYER_HEIGHT) continue; // over their head
+            if (a.stone) {
+              gone = true; // a stone bounces off harmlessly
+              break;
+            }
             const shooter = this.player(a.owner);
             if (this.shieldFaces(q, sub(a.pos, a.dir))) {
               this.log('block', `${q.name} blocked an arrow${shooter ? ` from ${shooter.name}` : ''}`, 'good', [q.id, a.owner], q.pos);
@@ -982,6 +1201,7 @@ export class Sim {
       if (f.state === 'growing') f.state = 'withered';
     }
     const result: GameResult = {
+      sport: 'flowers',
       gameId: g.id,
       arenaId: h.arena.id,
       center: { ...h.arena.center },
@@ -1034,14 +1254,290 @@ export class Sim {
       const a = this.world.findArenaSite(this.rng, near, minDist, maxDist, this.nextArenaId);
       if (!a) return null;
       if (this.hunts.some((h) => h !== self && dist(h.arena.center, a.center) < h.arena.radius + a.radius + 15)) continue;
+      if (this.ranges.some((r) => dist(r.arena.center, a.center) < (r.arena.radius + a.radius) * 0.65)) continue;
       this.nextArenaId++;
       return a;
     }
     return null;
   }
 
-  /** Whether a position is in any hunt area. */
+  /** Whether a position is in any hunt or shoot area. */
   inArena(p: Vec2) {
-    return this.hunts.some((h) => insideArena(h.arena, p));
+    return this.hunts.some((h) => insideArena(h.arena, p)) || this.ranges.some((r) => insideArena(r.arena, p));
+  }
+
+  // ---- the pigeon shoots -----------------------------------------------------
+
+  startShoot(spot: ShootSpot, starter: Player) {
+    const id = this.nextGameId++;
+    const w = this.world;
+    const trees = w.treesNear(spot.arena.center, spot.arena.radius - 2).map((t) => w.trees.indexOf(t));
+    // Shuffle, then seat the pigeons around the trees, at most two per tree.
+    for (let i = trees.length - 1; i > 0; i--) {
+      const j = this.rng.int(0, i + 1);
+      [trees[i], trees[j]] = [trees[j], trees[i]];
+    }
+    const count = Math.min(PIGEONS_PER_SHOOT, trees.length * 2);
+    const pigeonIds: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const tree = trees[i % trees.length];
+      const perch = w.perchSpot(w.trees[tree], this.rng.range(0, Math.PI * 2));
+      const pg: Pigeon = {
+        id: this.nextPigeonId++,
+        gameId: id,
+        state: 'perched',
+        pos: perch.pos,
+        y: perch.y,
+        tree,
+        from: perch,
+        to: perch,
+        flyStart: 0,
+        flyEnd: 0,
+        leaving: false,
+        by: null,
+        hitAt: 0,
+      };
+      this.pigeons.push(pg);
+      pigeonIds.push(pg.id);
+    }
+    spot.game = {
+      id,
+      arenaId: spot.arena.id,
+      startedBy: starter.id,
+      timeLeft: SHOOT_DURATION,
+      pigeonIds,
+      trees,
+      hits: {},
+      earned: {},
+      hit: 0,
+      fled: 0,
+      emptyTime: 0,
+    };
+    starter.stats.games++;
+    this.log('claim', `${starter.name} started a pigeon shoot`, 'info', [starter.id], spot.arena.center);
+    this.borrowCatapult(starter);
+  }
+
+  /** Anyone without gear can borrow a catapult at a running shoot's marker. */
+  borrowCatapult(p: Player) {
+    if (p.item) return;
+    p.item = 'catapult';
+    p.action = null;
+    p.readyAt = this.time + 0.3;
+    p.pickTarget = null;
+    p.pickProgress = 0;
+  }
+
+  private shootById(gameId: number): ShootGame | undefined {
+    return this.ranges.find((r) => r.game?.id === gameId)?.game ?? undefined;
+  }
+
+  /** Moves flying pigeons along; they land on their next tree, or are gone when they leave. */
+  private stepPigeons() {
+    for (const pg of this.pigeons) {
+      if (pg.state !== 'flying') continue;
+      if (this.time < pg.flyEnd) {
+        const at = pigeonAt(pg, this.time);
+        pg.pos = at.pos;
+        pg.y = at.y;
+        continue;
+      }
+      if (pg.leaving) {
+        pg.state = 'fled';
+        const g = this.shootById(pg.gameId);
+        if (g) g.fled++;
+      } else {
+        pg.state = 'perched';
+        pg.pos = { ...pg.to.pos };
+        pg.y = pg.to.y;
+      }
+    }
+  }
+
+  /**
+   * Startles a perched pigeon. It flies to another tree in the shoot area, or (now
+   * and then, or if there is nowhere else to go) leaves for good.
+   */
+  private flush(pg: Pigeon): boolean {
+    if (pg.state !== 'perched') return false;
+    const g = this.shootById(pg.gameId);
+    const w = this.world;
+    const from: Perch = { pos: { ...pg.pos }, y: pg.y };
+    const others = g ? g.trees.filter((t) => t !== pg.tree) : [];
+    let to: Perch;
+    if (!g || others.length === 0 || this.rng.next() < PIGEON_FLEE_CHANCE) {
+      const r = this.ranges.find((x) => x.game === g);
+      const away = r ? norm(sub(pg.pos, r.arena.center)) : fromHeading(this.rng.range(0, Math.PI * 2));
+      const dir = fromHeading(heading(away) + this.rng.range(-0.8, 0.8));
+      to = { pos: add(pg.pos, scale(dir, 60)), y: pg.y + 16 };
+      pg.leaving = true;
+    } else {
+      // Rather a tree some way off: a pigeon does not settle right next to the danger.
+      const far = others.filter((t) => dist(w.trees[t].pos, pg.pos) > 6);
+      pg.tree = this.rng.pick(far.length ? far : others);
+      to = w.perchSpot(w.trees[pg.tree], this.rng.range(0, Math.PI * 2));
+    }
+    pg.state = 'flying';
+    pg.from = from;
+    pg.to = to;
+    pg.flyStart = this.time;
+    pg.flyEnd = this.time + Math.max(1.2, dist(from.pos, to.pos) / PIGEON_SPEED);
+    return true;
+  }
+
+  /** Flushes every perched pigeon within r of a point (in 3D), and logs it once. */
+  private flushNear(at: Vec2, y: number, r: number, cause: Player | undefined) {
+    let n = 0;
+    for (const pg of this.pigeons) {
+      if (pg.state !== 'perched' || Math.hypot(dist(pg.pos, at), pg.y - y) > r) continue;
+      if (this.flush(pg)) n++;
+    }
+    if (n > 0) this.log('flush', `${n} pigeon${n === 1 ? '' : 's'} flew up`, 'info', cause ? [cause.id] : [], at);
+  }
+
+  /** Sprinting nearby, or walking right under their tree, flushes perched pigeons. */
+  private startlePigeons() {
+    for (const r of this.ranges) {
+      if (!r.game) continue;
+      for (const p of this.players) {
+        if (p.ghost || dist(p.pos, r.arena.center) > r.arena.radius + STARTLE_SPRINT) continue;
+        const reach = p.sprinting ? STARTLE_SPRINT : len(p.vel) > 1.5 ? STARTLE_WALK : 1.2;
+        let n = 0;
+        for (const id of r.game.pigeonIds) {
+          const pg = this.pigeon(id);
+          if (pg?.state === 'perched' && dist(pg.pos, p.pos) <= reach && this.flush(pg)) n++;
+        }
+        if (n > 0) this.log('flush', `${p.name} startled ${n} pigeon${n === 1 ? '' : 's'}`, 'info', [p.id], p.pos);
+      }
+    }
+  }
+
+  /** A shot in flight: hits a pigeon it touches, and flushes those it only passes close to. */
+  private shotNearPigeons(a: Arrow): boolean {
+    for (const pg of this.pigeons) {
+      if (pg.state !== 'perched' && pg.state !== 'flying') continue;
+      if (Math.abs(pg.pos.x - a.pos.x) > STARTLE_SHOT || Math.abs(pg.pos.z - a.pos.z) > STARTLE_SHOT) continue;
+      const d = Math.hypot(dist(pg.pos, a.pos), pg.y - a.y);
+      if (d <= PIGEON_HIT_RADIUS) {
+        this.hitPigeon(pg, this.player(a.owner));
+        return true;
+      }
+      // A near miss startles it once the shot has gone past (not on its way in).
+      const passed = (pg.pos.x - a.pos.x) * a.dir.x + (pg.pos.z - a.pos.z) * a.dir.z < 0;
+      if (passed && d <= STARTLE_SHOT && pg.state === 'perched') this.flushNear(pg.pos, pg.y, 0.1, this.player(a.owner));
+    }
+    return false;
+  }
+
+  private hitPigeon(pg: Pigeon, by: Player | undefined) {
+    const flying = pg.state === 'flying';
+    pg.state = 'hit';
+    pg.hitAt = this.time;
+    pg.by = by?.id ?? null;
+    const g = this.shootById(pg.gameId);
+    let bonus = '';
+    if (by) {
+      const pay = flying ? PRESTIGE_PER_FLYING_PIGEON : PRESTIGE_PER_PIGEON;
+      by.prestige += pay;
+      by.stats.pigeons++;
+      bonus = ` (+${pay})`;
+      if (g) {
+        g.hits[by.id] = (g.hits[by.id] ?? 0) + 1;
+        g.earned[by.id] = (g.earned[by.id] ?? 0) + pay;
+      }
+    }
+    if (g) g.hit++;
+    this.log('pigeon', `${by ? by.name : 'Someone'} hit a ${flying ? 'flying ' : ''}pigeon${bonus}`, 'good', by ? [by.id] : [], pg.pos, pg.y);
+    // The thud sends the pigeons nearby flying.
+    this.flushNear(pg.pos, pg.y, STARTLE_HIT, by);
+  }
+
+  /** A borrowed catapult goes back when you leave the shoot area, or when its shoot is over. */
+  private returnCatapults() {
+    for (const p of this.players) {
+      if (p.item !== 'catapult') continue;
+      const inShoot = this.ranges.some((r) => r.game && dist(p.pos, r.arena.center) <= r.arena.radius + CATAPULT_LEASH);
+      if (inShoot) continue;
+      p.item = null;
+      p.action = null;
+    }
+  }
+
+  private updateShoot(r: ShootSpot, dt: number) {
+    const g = r.game;
+    if (!g) return;
+    g.timeLeft -= dt;
+    const anyone = this.players.some((p) => !p.ghost && dist(p.pos, r.arena.center) <= r.arena.radius + 4);
+    g.emptyTime = anyone ? 0 : g.emptyTime + dt;
+    const remaining = g.pigeonIds.some((id) => {
+      const pg = this.pigeon(id);
+      return !!pg && (pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving));
+    });
+    if (g.emptyTime >= ABANDON_SECONDS) this.endShoot(r, 'abandoned');
+    else if (!remaining) this.endShoot(r, 'cleared');
+    else if (g.timeLeft <= 0) this.endShoot(r, 'time');
+  }
+
+  endShoot(r: ShootSpot, reason: EndReason) {
+    const g = r.game;
+    if (!g) return;
+    this.results.push({
+      sport: 'pigeons',
+      gameId: g.id,
+      arenaId: r.arena.id,
+      center: { ...r.arena.center },
+      startedBy: g.startedBy,
+      picks: { ...g.hits },
+      earned: { ...g.earned },
+      picked: g.hit,
+      trampled: g.fled,
+      reason,
+      endedAt: this.time,
+    });
+    r.game = null;
+    r.freeAt = this.time + ARENA_REST_SECONDS;
+    for (let i = this.pigeons.length - 1; i >= 0; i--) {
+      if (this.pigeons[i].gameId === g.id) this.pigeons.splice(i, 1);
+    }
+    const why = reason === 'abandoned' ? 'everyone left the area' : reason === 'cleared' ? 'no pigeons left' : "time's up";
+    const best = Object.entries(g.hits).sort((a, b) => b[1] - a[1])[0];
+    const top = best ? this.player(Number(best[0])) : undefined;
+    this.log(
+      'end',
+      `A pigeon shoot ended, ${why}: ${g.hit} hit, ${g.fled} flew off` + (top ? `. Best shot: ${top.name} (${best[1]})` : ''),
+      'info',
+      Object.keys(g.hits).map(Number),
+      r.arena.center,
+    );
+    this.returnCatapults();
+    this.moveRange(r);
+  }
+
+  /** A shoot spot moves to another patch of trees after its shoot. */
+  moveRange(r: ShootSpot) {
+    const from = r.arena;
+    const next = this.findShootSite(from.center, 55, 140, r) ?? this.findShootSite(from.center, 30, 260, r);
+    if (!next) return;
+    r.arena = next;
+    for (const t of this.totems) {
+      if (dist(t.pos, next.center) < next.radius * 0.6) t.pos = this.findTotemSpot();
+    }
+    const d = Math.round(dist(from.center, next.center));
+    this.log('arena', `A new pigeon shoot appeared ${d} m ${compassDir(from.center, next.center)} of the last one`, 'info', [], next.center);
+  }
+
+  /** A site for a shoot spot that keeps its distance from hunt spots and other shoot spots. */
+  private findShootSite(near: Vec2, minDist: number, maxDist: number, self?: ShootSpot): Arena | null {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const a = this.world.findShootSite(this.rng, near, minDist, maxDist, this.nextArenaId);
+      if (!a) return null;
+      // Big shoot areas may overlap the edge of a flower hunt area, but the markers stay well apart.
+      if (this.hunts.some((h) => dist(h.arena.center, a.center) < (h.arena.radius + a.radius) * 0.65)) continue;
+      if (this.ranges.some((r) => r !== self && dist(r.arena.center, a.center) < r.arena.radius + a.radius + 15)) continue;
+      this.nextArenaId++;
+      return a;
+    }
+    return null;
   }
 }
+
