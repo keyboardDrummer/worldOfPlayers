@@ -26,6 +26,8 @@ import {
   BALL_FLIGHT,
   BALL_PASS_DIST,
   BALL_REST_SECONDS,
+  BALL_SCATTER_ANGLE,
+  BALL_SCATTER_DIST,
   BallField,
   MAX_STREAK_MULTIPLIER,
   PRESTIGE_PER_PASS,
@@ -481,8 +483,12 @@ describe('keep-up', () => {
     a.input = { ...emptyInput(), interact: true, face: 0 };
     sim.step(DT);
     expect(f.ball).not.toBeNull();
-    expect(dist(f.ball!.target, c)).toBeCloseTo(BALL_PASS_DIST, 3);
-    expect(f.ball!.target.z).toBeGreaterThan(c.z + BALL_PASS_DIST - 0.01); // heading 0 points along +z
+    // About a pass away, scattered a little in distance and direction (heading 0 points along +z).
+    const d = dist(f.ball!.target, c);
+    expect(d).toBeGreaterThanOrEqual(BALL_PASS_DIST * (1 - BALL_SCATTER_DIST) - 0.01);
+    expect(d).toBeLessThanOrEqual(BALL_PASS_DIST * (1 + BALL_SCATTER_DIST) + 0.01);
+    const off = Math.atan2(f.ball!.target.x - c.x, f.ball!.target.z - c.z);
+    expect(Math.abs(off)).toBeLessThanOrEqual(BALL_SCATTER_ANGLE + 0.01);
     // The server runs to where it comes down, but cannot catch it.
     a.input = emptyInput();
     a.pos = { ...f.ball!.target };

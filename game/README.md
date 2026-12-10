@@ -76,7 +76,8 @@ with a beach ball on top: blue when free, orange during a rally, grey for a mome
 | --- | --- |
 | Serve | Press E at the post. The ball flies toward where you look |
 | Touch | A falling ball that comes down on a player bounces off toward where that player faces. On a keep-up field your character faces where the camera looks, so the mouse aims |
-| Too far to catch yourself | Every touch sends the ball 12 m in a 2.6 s arc. Whoever touched it last cannot touch it again, so you always need someone else |
+| Too far to catch yourself | Every touch sends the ball about 12 m in an arc of about 2 s. Whoever touched it last cannot touch it again, so you always need someone else |
+| Bounces scatter | A bounce veers up to about 17° off where you face and flies 9 to 15 m, so the catcher has to read it and run |
 | Catch | Pays the passer and the catcher the same: 10 Prestige each, ×2 for the second catch in a row, then ×3 at most |
 | Drop | The ball touching the ground ends the rally and the streak; the post rests 3 s |
 | Arenas stay open | Anyone except the last toucher may catch, including passers-by, and a devil can cut the catcher down |

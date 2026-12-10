@@ -119,9 +119,15 @@ export const BALL_FIELDS = 3;
 export const BALL_FIELD_RADIUS = 13;
 /** How far a touched ball flies before it comes down to catching height. */
 export const BALL_PASS_DIST = 12;
-/** Seconds from a touch until the ball is back at catching height: floaty, so there is time to run. */
-export const BALL_FLIGHT = 2.6;
-export const BALL_GRAVITY = 6;
+/** Seconds from a touch until the ball is back at catching height (for a ball sent the full pass distance). */
+export const BALL_FLIGHT = 2.1;
+export const BALL_GRAVITY = 8;
+/**
+ * A bounce is never quite clean: it veers up to this many radians off the facing,
+ * and flies up to this share shorter or longer, so the catcher has to read it.
+ */
+export const BALL_SCATTER_ANGLE = 0.3;
+export const BALL_SCATTER_DIST = 0.25;
 /** Height above the feet where a ball comes down to be caught. */
 export const BALL_CATCH_HEIGHT = 1.3;
 /** A falling ball within this height above the feet and this horizontal distance touches a player. */
@@ -1000,14 +1006,19 @@ export class Sim {
     this.log('serve', `${p.name} served a keep-up ball`, 'info', [p.id], c);
   }
 
-  /** Sends the ball from a point toward a heading, to come down BALL_PASS_DIST away after BALL_FLIGHT seconds. */
+  /**
+   * Sends the ball from a point toward a heading, to come down about BALL_PASS_DIST away.
+   * The bounce scatters a little in direction and distance; the horizontal speed stays
+   * the same, so a longer bounce also stays in the air longer.
+   */
   private launch(b: Ball, from: Vec2, facing: number) {
-    const dir = fromHeading(facing);
-    const target = add(from, scale(dir, BALL_PASS_DIST));
+    const dir = fromHeading(facing + this.rng.range(-BALL_SCATTER_ANGLE, BALL_SCATTER_ANGLE));
+    const d = BALL_PASS_DIST * (1 + this.rng.range(-BALL_SCATTER_DIST, BALL_SCATTER_DIST));
+    const target = add(from, scale(dir, d));
     const ty = this.world.groundAt(target) + BALL_CATCH_HEIGHT;
-    const T = BALL_FLIGHT;
+    const T = BALL_FLIGHT * (d / BALL_PASS_DIST);
     b.pos = { ...from };
-    b.vel = scale(dir, BALL_PASS_DIST / T);
+    b.vel = scale(dir, d / T);
     b.vy = (ty - b.y + 0.5 * BALL_GRAVITY * T * T) / T;
     b.target = target;
   }
