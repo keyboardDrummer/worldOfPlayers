@@ -1,6 +1,6 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
 import { Vec2, clampLen, dist, v } from './sim/math';
-import { ARROW_SPEED, Arrow, Flower, GameResult, HuntSpot, Player, PlayerInput, Sim, SimEvent, Totem, emptyInput } from './sim/sim';
+import { ARROW_GRAVITY, ARROW_SPEED, Arrow, Flower, GameResult, HuntSpot, Player, PlayerInput, Sim, SimEvent, Totem, emptyInput } from './sim/sim';
 import { Skills, isValidBuild } from './sim/skills';
 
 /**
@@ -17,7 +17,8 @@ import { Skills, isValidBuild } from './sim/skills';
  * or VITE_PEER_* build variables.
  */
 
-export const MAX_PLAYERS = 12;
+/** Most friends who can join one game (AI players do not count). */
+export const MAX_GUESTS = 11;
 const SNAPSHOT_HZ = 20;
 const ID_PREFIX = 'wop-flowerhunt-';
 const GUEST_COLORS = [0xf06292, 0x4dd0e1, 0xaed581, 0xba68c8, 0xff8a65, 0x90a4ae, 0xdce775, 0x7986cb];
@@ -97,6 +98,7 @@ export class Host {
   private timer: number | null = null;
   onChange: () => void = () => {};
   status = 'starting';
+  private ticks = 0;
 
   constructor(
     private readonly sim: Sim,
@@ -150,7 +152,7 @@ export class Host {
   private receive(conn: DataConnection, msg: GuestMessage) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'hello' && !this.guests.has(conn)) {
-      if (this.sim.players.length >= MAX_PLAYERS) {
+      if (this.guests.size >= MAX_GUESTS) {
         conn.send({ t: 'full' } satisfies HostMessage);
         setTimeout(() => conn.close(), 500);
         return;
@@ -182,6 +184,7 @@ export class Host {
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
+        ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
       };
     }
   }
@@ -200,6 +203,9 @@ export class Host {
       }
     }
     if (this.guests.size === 0) return;
+    // With big crowds, snapshots get large: send them half as often.
+    this.ticks++;
+    if (this.sim.players.length > 30 && this.ticks % 2 === 1) return;
     const snap = makeSnapshot(this.sim);
     for (const conn of this.guests.keys()) if (conn.open) conn.send(snap);
   }
@@ -311,7 +317,11 @@ export class Guest {
   /** Glide drawn positions toward the latest snapshot, to hide the 20 Hz updates. */
   smooth(sim: Sim, dt: number) {
     // Arrows fly on between snapshots.
-    for (const a of sim.arrows) a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);
+    for (const a of sim.arrows) {
+      a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);
+      a.y += a.vy * dt;
+      a.vy -= ARROW_GRAVITY * dt;
+    }
     for (const p of sim.players) {
       const t = this.targets.get(p.id);
       if (!t) continue;

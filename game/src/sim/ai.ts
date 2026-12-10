@@ -69,6 +69,10 @@ export class BotBrain {
   /** Where it is headed for Prestige. */
   goal: Goal | null = null;
   private goalTimer = 0;
+  private retarget = true;
+  private sprintUntil = 0;
+  /** How many others are at or headed for a place (set by the director). */
+  crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
   targetPlayer: number | null = null;
   private visited = new Set<number>();
@@ -93,6 +97,9 @@ export class BotBrain {
     private readonly nav: NavGrid,
   ) {
     this.lastPos = { ...player.pos };
+    // Spread the thinking over time, so a hundred bots do not all plan in the same frame.
+    this.thinkTimer = rng.range(0, THINK_INTERVAL);
+    this.goalTimer = rng.range(0, GOAL_INTERVAL);
   }
 
   update(dt: number) {
@@ -104,6 +111,7 @@ export class BotBrain {
       this.thinkTimer = THINK_INTERVAL;
       this.perceive();
       this.checkStuck();
+      this.retarget = true;
     }
     this.goalTimer -= dt;
 
@@ -177,6 +185,8 @@ export class BotBrain {
         const left = h.game.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
         if (left <= 3) cost *= 2; // nearly picked clean
       } else if (sim.time < h.freeAt) cost *= 1.2; // free again in a moment
+      // Prefer quiet places: every other player there or on the way makes it less attractive.
+      cost *= 1 + 0.3 * this.crowd(`h${a.id}`, this);
       if (cur?.kind === 'hunt' && cur.spot === h) cost *= h.game && sim.isHunting(p) ? 0.4 : 0.8;
       if (cost < bestCost) {
         bestCost = cost;
@@ -190,6 +200,8 @@ export class BotBrain {
         let k = pref[t.kind];
         if (t.kind === 'angel' && !armed) k *= 0.6; // nobody to disarm yet
         let cost = (dist(p.pos, t.pos) + 5) / k;
+        // Only one player gets a totem's quest: others racing for it make it a long shot.
+        cost *= 1 + this.crowd(`t${t.id}`, this);
         if (cur?.kind === 'totem' && cur.totem === t) cost *= 0.8;
         if (cost < bestCost) {
           bestCost = cost;
@@ -325,6 +337,8 @@ export class BotBrain {
     const lead = add(q.pos, scale(q.vel, d / ARROW_SPEED));
     const aim = heading(sub(lead, p.pos)) + this.rng.range(-0.05, 0.05);
     input.face = aim;
+    // The arrow arcs: aim it to come down where the target will be.
+    input.aimDist = dist(p.pos, lead);
     if (p.action) input.aim = aim;
     if (clear && d < 32 && !guarded && sim.time >= p.readyAt && !p.action && sim.time >= q.safeUntil) {
       input.use = true;
@@ -442,7 +456,13 @@ export class BotBrain {
 
   private hunt(input: PlayerInput) {
     const p = this.player;
-    const target = this.chooseTarget();
+    // Re-pick the flower a few times a second, or when the one it was after is gone.
+    const cur = this.targetFlower !== null ? this.known.get(this.targetFlower) : undefined;
+    let target: { id: number; pos: Vec2 } | null = cur ? { id: this.targetFlower!, pos: cur } : null;
+    if (this.retarget || !target) {
+      this.retarget = false;
+      target = this.chooseTarget();
+    }
     this.targetFlower = target ? target.id : null;
     if (target) {
       const d = dist(p.pos, target.pos);
@@ -461,12 +481,12 @@ export class BotBrain {
   private chooseTarget(): { id: number; pos: Vec2 } | null {
     const sim = this.sim;
     const p = this.player;
+    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(o.pos.x - p.pos.x) < 30 && Math.abs(o.pos.z - p.pos.z) < 30);
     let best: { id: number; pos: Vec2 } | null = null;
     let bestScore = Infinity;
     for (const [id, pos] of this.known) {
       let score = dist(p.pos, pos);
-      for (const o of sim.players) {
-        if (o === p) continue;
+      for (const o of near) {
         if (o.pickTarget === id) score += 30;
         else if (dist(o.pos, pos) < Math.min(3, score)) score += 8;
       }
@@ -555,7 +575,9 @@ export class BotBrain {
       steer = add(steer, scale(away, ((clearance - perp) / clearance) * 2));
     }
     input.move = norm(steer);
-    input.sprint = sprint;
+    // Keep a sprint going a moment, so speed does not flicker between walking and running.
+    if (sprint) this.sprintUntil = this.sim.time + 0.35;
+    input.sprint = sprint || (this.sim.time < this.sprintUntil && !this.player.exhausted);
   }
 
   private checkStuck() {
@@ -588,13 +610,51 @@ export class AIDirector {
     this.nav = new NavGrid(sim.world);
   }
 
+  /** Players at or headed for each hunt spot (h<arena id>) and totem (t<id>), refreshed twice a second. */
+  private crowdCounts = new Map<string, number>();
+  private crowdTimer = 0;
+
+  private countCrowds() {
+    const sim = this.sim;
+    const c = new Map<string, number>();
+    const bump = (k: string) => c.set(k, (c.get(k) ?? 0) + 1);
+    const goalOf = new Map<number, string>();
+    for (const b of this.brains) {
+      const g = b.goal;
+      if (g && !b.player.ghost) goalOf.set(b.player.id, g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`);
+    }
+    for (const p of sim.players) {
+      if (p.ghost) continue;
+      const goal = goalOf.get(p.id);
+      if (goal) {
+        bump(goal);
+        continue;
+      }
+      // Humans count where they are.
+      const h = sim.hunts.find((x) => dist(p.pos, x.arena.center) < x.arena.radius + 6);
+      if (h) bump(`h${h.arena.id}`);
+    }
+    this.crowdCounts = c;
+  }
+
   add(player: Player, personality: Personality): BotBrain {
     const brain = new BotBrain(this.sim, player, personality, new Rng(Math.floor(this.rng.next() * 1e9)), this.nav);
+    brain.crowd = (key, self) => {
+      const n = this.crowdCounts.get(key) ?? 0;
+      const g = self.goal;
+      const mine = g && (g.kind === 'hunt' ? `h${g.spot.arena.id}` : `t${g.totem.id}`) === key;
+      return Math.max(0, n - (mine ? 1 : 0));
+    };
     this.brains.push(brain);
     return brain;
   }
 
   update(dt: number) {
+    this.crowdTimer -= dt;
+    if (this.crowdTimer <= 0) {
+      this.crowdTimer = 0.5;
+      this.countCrowds();
+    }
     for (const b of this.brains) b.update(dt);
   }
 

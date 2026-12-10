@@ -49,9 +49,15 @@ small, .small { color: #56644d; font-size: 12px; }
 .bar > div { height: 100%; background: #2bb673; width: 100%; }
 #sense-fill { background: #e0b43a; }
 #stamina-fill.exhausted { background: #d9433f; }
-#result { display: none; position: absolute; top: 30%; left: 50%; transform: translateX(-50%); background: #fffdf6; padding: 16px 28px; border-radius: 14px; text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,0.3); }
-#result h2 { margin: 0 0 6px; color: #b43c78; }
-#result .big { font-size: 26px; font-weight: bold; color: #b47d00; margin: 8px 0; }
+#result { display: none; position: absolute; left: 12px; bottom: 132px; width: 250px; background: rgba(255,253,246,0.95); padding: 10px 14px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); pointer-events: auto; font-size: 13px; animation: slide-in 0.25s ease-out; }
+#result p { margin: 4px 0; }
+#result .close { position: absolute; top: 4px; right: 6px; border: none; background: none; font-size: 18px; line-height: 1; cursor: pointer; color: #777; padding: 2px 6px; }
+#result .close:hover { color: #000; }
+#result .why { color: #56644d; }
+#result .ranking { margin: 4px 0 0; padding-left: 20px; }
+@keyframes slide-in { from { transform: translateX(-30px); opacity: 0; } to { transform: none; opacity: 1; } }
+#result h2 { margin: 0 0 2px; color: #b43c78; font-size: 15px; }
+#result .big { font-weight: bold; color: #b47d00; }
 #result .hint { font-size: 13px; color: #56644d; }
 #help { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fffdf6; padding: 12px 24px; border-radius: 14px; max-width: 560px; box-shadow: 0 10px 40px rgba(0,0,0,0.3); line-height: 1.4; font-size: 14px; }
 #help.open { display: block; }

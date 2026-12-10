@@ -27,6 +27,8 @@ export class Hud {
   private lastEventSeq = 0;
   private shownResults = 0;
   private slowTimer = 0;
+  private resultTimer = 0;
+  private boardHtml = '';
 
   constructor(
     private readonly sim: Sim,
@@ -34,6 +36,9 @@ export class Hud {
     private readonly view: WorldView,
   ) {
     $('hud').style.display = 'block';
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyX' && !(e.target instanceof HTMLInputElement)) this.closeResult();
+    });
   }
 
   update(dt: number) {
@@ -135,7 +140,7 @@ export class Hud {
     for (const e of sim.events) {
       if (e.seq <= this.lastEventSeq) continue;
       this.lastEventSeq = e.seq;
-      if (e.type === 'swing' || e.type === 'shoot') continue; // heard, not listed
+      if (e.type === 'swing' || e.type === 'shoot' || e.type === 'draw') continue; // heard, not listed
       const div = document.createElement('div');
       div.className = `ev ${e.kind}` + (e.involves.includes(me.id) ? ' mine' : '');
       div.textContent = e.text;
@@ -144,16 +149,16 @@ export class Hud {
       while (this.feed.children.length > 7) this.feed.lastChild!.remove();
     }
 
-    // Leaderboard.
+    // Leaderboard: the top 8, plus your own place if you are further down.
     const rows = [...sim.players].sort((a, b) => b.prestige - a.prestige);
-    this.board.innerHTML =
-      '<div class="title">Prestige</div>' +
-      rows
-        .map(
-          (p, i) =>
-            `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${escapeHtml(p.name)}</span><span class="val">★ ${p.prestige}</span></div>`,
-        )
-        .join('');
+    const row = (p: Player, i: number) =>
+      `<div class="row${p.id === me.id ? ' me' : ''}"><span>${i + 1}.</span><span class="dot" style="background:${hex(p.color)}"></span><span class="name">${escapeHtml(p.name)}</span><span class="val">★ ${p.prestige}</span></div>`;
+    const myPlace = rows.indexOf(me);
+    const html =
+      `<div class="title">Prestige${rows.length > 8 ? ` <small>(${rows.length} players)</small>` : ''}</div>` +
+      rows.slice(0, 8).map(row).join('') +
+      (myPlace >= 8 ? '<div class="row gap">…</div>' + row(me, myPlace) : '');
+    if (this.boardHtml !== html) this.board.innerHTML = this.boardHtml = html;
 
     // Result card for hunts the player took part in.
     while (this.shownResults < sim.results.length) {
@@ -195,13 +200,18 @@ export class Hud {
       })
       .join('');
     this.result.innerHTML =
-      `<h2>Flower hunt over</h2><p>${reason}</p>` +
-      `<p>You picked <b>${mine}</b> of the ${r.picked} flowers picked${r.trampled ? `, and ${r.trampled} were trampled` : ''}.</p>` +
-      `<p class="big">+${mine * PRESTIGE_PER_FLOWER} Prestige</p>` +
-      (ranking ? `<ol class="ranking">${ranking}</ol>` : '') +
-      '<p class="hint">This hunt spot moves somewhere else now: follow the light beams.</p>';
+      '<button class="close" title="Close (X)">×</button>' +
+      `<h2>Flower hunt over</h2><p class="why">${reason}</p>` +
+      `<p>You picked <b>${mine}</b> of ${r.picked}${r.trampled ? ` (${r.trampled} trampled)` : ''} · <span class="big">+${mine * PRESTIGE_PER_FLOWER}</span></p>` +
+      (ranking ? `<ol class="ranking">${ranking}</ol>` : '');
     this.result.style.display = 'block';
-    setTimeout(() => (this.result.style.display = 'none'), 7000);
+    this.result.querySelector('.close')!.addEventListener('click', () => this.closeResult());
+    clearTimeout(this.resultTimer);
+    this.resultTimer = window.setTimeout(() => this.closeResult(), 10000);
+  }
+
+  closeResult() {
+    this.result.style.display = 'none';
   }
 
   /** The whole landscape drawn once: hills shaded, water blue, bridges brown. */

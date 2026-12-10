@@ -71,8 +71,8 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Totem | What it does |
 | --- | --- |
-| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 20 Prestige per kill. A sword is raised for 0.4 s before it strikes everyone in a short arc in front. Arrows fly at 26 m/s for up to 40 m and stop at trees and boulders |
-| Angel (gold) | Press E for a shield and a 60 s quest to disarm the armed: 20 Prestige each. Raising the shield covers your front for 0.3 s (then 0.9 s before you can raise it again). A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
+| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 20 Prestige per kill. The sword combo is a slash from the right (raised for 0.4 s: the telegraph), a quicker backhand from the left, then an overhead finisher with more reach; each strike lunges forward. The bow takes 1 s to draw, and its arrow flies in an arc under gravity, lobbed to come down at the distance of whoever is closest to your aim. Arrows can sail over heads and stop at trees, boulders and the ground |
+| Angel (gold) | Press E for a shield, 30% more speed and a 60 s quest to disarm the armed: 50 Prestige each, with a celebration. Raising the shield covers your front for 0.3 s (then 0.9 s before you can raise it again). A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
 | Revival (cyan) | A ghost presses E to come back |
 
 A devil or angel totem moves somewhere else when its quest is taken and returns 30 s later. Quests end when the
@@ -97,7 +97,9 @@ they keep their distance and lead their shots, with a shield they go after armed
 gather flowers meanwhile. Their blocks are not perfect: each attack gets one roll against their reflexes. As
 ghosts they walk to the nearest revival totem.
 
-The number of AI players is chosen on the start screen.
+The number of AI players is chosen on the start screen, up to 100. Bigger crowds get more hunt spots and
+totems, and bots prefer quiet places: every other player at or headed for a spot makes it count as further
+away, so a very near hunt still wins but a deserted one beats a popular one at a similar distance.
 
 ## Code layout
 

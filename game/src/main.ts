@@ -5,9 +5,10 @@ import { HumanInput } from './input';
 import { Guest, Host, joinCode } from './net';
 import { WorldView, escapeHtml } from './render/view';
 import { AIDirector } from './sim/ai';
-import { AI_PLAYERS, populate } from './sim/roster';
+import { AI_PLAYERS, populate, worldOptionsFor } from './sim/roster';
 import { Rng } from './sim/math';
-import { Player, PlayerInput, Sim } from './sim/sim';
+import { ARROW_DEFAULT_RANGE, ARROW_MAX_RANGE, Player, PlayerInput, Sim } from './sim/sim';
+import { angleDiff, dist, heading, sub } from './sim/math';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
 import { World } from './sim/world';
 
@@ -45,9 +46,11 @@ renderSkills();
 
 const renderRoster = () => {
   const n = Number($<HTMLSelectElement>('bots').value);
-  $('roster-help').innerHTML = n
-    ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
-    : 'Just you in the landscape.';
+  $('roster-help').innerHTML = !n
+    ? 'Just you in the landscape.'
+    : n <= AI_PLAYERS.length
+      ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
+      : `Everyone plays for themselves: ${n} AI builders, fighters and guardians. Big crowds get more hunt spots and totems.`;
 };
 $('bots').addEventListener('change', renderRoster);
 renderRoster();
@@ -95,13 +98,13 @@ $('start').addEventListener('click', async () => {
 
 /** Single player, and the host of a multiplayer game. */
 function startLocal(opts: Parameters<typeof populate>[2]) {
-  const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0);
+  const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0, worldOptionsFor(opts.bots));
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
   const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
   setupInvite(host);
   run(sim, me, (input, step) => {
-    me.input = input.read(step);
+    me.input = withAimDist(sim, me, input.read(step));
     ai.update(step);
     sim.step(step);
   }, { ai, host });
@@ -126,7 +129,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     let sendTimer = 0;
     let pending: PlayerInput | null = null;
     run(sim, me, (input, step) => {
-      const i = input.read(step);
+      const i = withAimDist(sim, me, input.read(step));
       // Keep one-shot actions until they are sent.
       pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
       sendTimer -= step;
@@ -230,7 +233,8 @@ function run(
         : e.type === 'shoot' ? (byMe || close(e.at, 30) ? 'shoot' : null)
         : e.type === 'block' ? (mine || close(e.at, 25) ? 'block' : null)
         : e.type === 'kill' ? (mine || close(e.at, 30) ? 'kill' : null)
-        : e.type === 'disarm' ? (mine || close(e.at, 30) ? 'disarm' : null)
+        : e.type === 'disarm' ? (byMe ? 'celebrate' : mine || close(e.at, 30) ? 'disarm' : null)
+        : e.type === 'draw' ? (byMe || close(e.at, 20) ? 'draw' : null)
         : e.type === 'revive' ? (byMe ? 'revive' : null)
         : null;
       if (sfx) music.play(sfx);
@@ -267,4 +271,25 @@ function run(
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+/**
+ * Bow range help: you choose the direction, and the arrow is lobbed to come down
+ * at the distance of whoever is closest to your line of aim.
+ */
+function withAimDist(sim: Sim, me: Player, i: PlayerInput): PlayerInput {
+  if (me.item !== 'bow' || i.aim === undefined) return i;
+  let best = ARROW_DEFAULT_RANGE;
+  let bestOff = 0.3;
+  for (const q of sim.players) {
+    if (q === me || q.ghost) continue;
+    const d = dist(me.pos, q.pos);
+    if (d > ARROW_MAX_RANGE) continue;
+    const off = Math.abs(angleDiff(heading(sub(q.pos, me.pos)), i.aim));
+    if (off < bestOff) {
+      bestOff = off;
+      best = d;
+    }
+  }
+  return { ...i, aimDist: best };
 }

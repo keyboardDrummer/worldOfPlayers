@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { Rng, dist, heading } from '../sim/math';
-import { Arrow, BOW_DRAW, Flower, PICK_TIME, Player, SWORD_WINDUP, Sim, Totem, TotemKind } from '../sim/sim';
+import { Rng, angleDiff, dist, heading } from '../sim/math';
+import { ARROW_SPEED, Arrow, BOW_DRAW, Flower, PICK_TIME, Player, Sim, Totem, TotemKind } from '../sim/sim';
 import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -26,6 +26,17 @@ interface PlayerView {
   /** Time left on the follow-through after a sword strike. */
   follow: number;
   wasSwinging: boolean;
+  /** Which combo step the current or last swing is. */
+  swingStep: number;
+  trail: THREE.Mesh;
+  nocked: THREE.Object3D;
+  labelObj: CSS2DObject;
+  labelHtml: string;
+  /** Drawn heading and speed, eased toward the simulated ones. */
+  yaw: number;
+  speed: number;
+  /** Whether this character casts shadows (only those near the camera do). */
+  shadows: boolean;
 }
 
 interface HuntMarker {
@@ -42,7 +53,6 @@ interface TotemView {
   group: THREE.Group;
   spin: THREE.Group;
   beacon: THREE.Mesh;
-  sign: HTMLDivElement;
   kind: TotemKind;
 }
 
@@ -53,6 +63,20 @@ const TOTEM_LOOK: Record<TotemKind, { stone: number; glow: number; label: string
 };
 
 const GHOST_MAT = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.38, depthWrite: false });
+const PARTICLE_GEO = new THREE.BoxGeometry(0.09, 0.09, 0.02);
+const SLASH_GEO = {
+  // A curved ribbon around the player, flat for slashes and upright for the overhead.
+  flat: new THREE.RingGeometry(0.7, 2.1, 24, 1, -Math.PI / 2 - 1.1, 2.2),
+  overhead: new THREE.RingGeometry(0.7, 2.7, 24, 1, -0.7, 2.4),
+};
+const SLASH_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 0.6,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+});
 const ARROW_GEO = {
   shaft: new THREE.CylinderGeometry(0.02, 0.02, 0.8, 5),
   tip: new THREE.ConeGeometry(0.05, 0.15, 6),
@@ -123,6 +147,8 @@ export class WorldView {
   private markers: HuntMarker[] = [];
   private totemViews = new Map<number, TotemView>();
   private arrowViews: THREE.Group[] = [];
+  private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
+  private seenEventSeq = 0;
   private senseBeam!: THREE.Mesh;
   private sparkleTexture = makeSparkleTexture();
   private flowerParts = {
@@ -503,14 +529,9 @@ export class WorldView {
     group.add(spin);
     const beacon = makeBeacon(look.glow, 0.45);
     group.add(beacon);
-    const sign = document.createElement('div');
-    sign.className = 'marker-label totem ' + t.kind;
-    sign.textContent = look.label;
-    const signObj = new CSS2DObject(sign);
-    signObj.position.y = 3.6;
-    group.add(signObj);
+    // No label: the shape, colour and light beam tell the totems apart.
     this.scene.add(group);
-    tv = { group, spin, beacon, sign, kind: t.kind };
+    tv = { group, spin, beacon, kind: t.kind };
     this.totemViews.set(t.id, tv);
     return tv;
   }
@@ -627,6 +648,20 @@ export class WorldView {
     shield.rotation.x = Math.PI / 2;
     shield.rotation.z = Math.PI / 2;
     armR.add(sword, bow);
+    // An arrow on the string while drawing; it slides back as the string is pulled.
+    const nocked = new THREE.Group();
+    const nShaft = mesh(ARROW_GEO.shaft, ARROW_GEO.shaftMat, 0, 0, 0, false);
+    nShaft.rotation.x = Math.PI / 2;
+    const nTip = mesh(ARROW_GEO.tip, ARROW_GEO.tipMat, 0, 0, 0.45, false);
+    nTip.rotation.x = Math.PI / 2;
+    nocked.add(nShaft, nTip);
+    nocked.position.set(-0.2, 0.8, 0.5);
+    nocked.visible = false;
+    body.add(nocked);
+    // The gleam of a slash.
+    const trail = new THREE.Mesh(SLASH_GEO.flat, SLASH_MAT.clone());
+    trail.visible = false;
+    root.add(trail);
     armL.add(shield);
     sword.visible = bow.visible = shield.visible = false;
 
@@ -645,7 +680,7 @@ export class WorldView {
     obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, ghost: false, follow: 0, wasSwinging: false };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -712,9 +747,25 @@ export class WorldView {
 
     for (const p of sim.players) {
       const pv = this.playerView(p);
+      // With big crowds, skip what is far away: no model beyond 120 m, no name tag beyond 45 m, no shadow beyond 30 m.
+      const dView = dist(p.pos, me.pos);
+      pv.root.visible = dView < 120;
+      if (!pv.root.visible) continue;
+      pv.labelObj.visible = p === me || dView < 45;
+      const shadows = dView < 30;
+      if (shadows !== pv.shadows) {
+        pv.shadows = shadows;
+        pv.body.traverse((o) => {
+          if (o instanceof THREE.Mesh && o.material !== GHOST_MAT && o !== pv.trail) o.castShadow = shadows;
+        });
+      }
       pv.root.position.set(p.pos.x, w.groundAt(p.pos), p.pos.z);
-      pv.root.rotation.y = p.facing;
-      const speed = Math.hypot(p.vel.x, p.vel.z);
+      // Turn and change pace smoothly: AI steering adjusts many times a second, and
+      // drawing every small change made heads and bodies stutter.
+      pv.yaw += angleDiff(p.facing, pv.yaw) * Math.min(1, dt * (p.action ? 25 : 12));
+      pv.root.rotation.y = pv.yaw;
+      pv.speed += (Math.hypot(p.vel.x, p.vel.z) - pv.speed) * Math.min(1, dt * 5);
+      const speed = pv.speed;
       pv.bob += dt * (speed * 2.6 + 0.8);
       const picking = p.pickTarget !== null;
       const moving = Math.min(1, speed / 3);
@@ -754,7 +805,7 @@ export class WorldView {
         `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
         ` <span class="prestige">★ ${p.prestige}</span>` +
         tag;
-      if (pv.label.innerHTML !== html) pv.label.innerHTML = html;
+      if (pv.labelHtml !== html) pv.label.innerHTML = pv.labelHtml = html;
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
     }
@@ -833,7 +884,6 @@ export class WorldView {
       const tv = this.totemView(t);
       const ready = t.readyAt <= sim.time;
       tv.group.visible = ready;
-      tv.sign.style.display = ready ? '' : 'none';
       if (!ready) continue;
       tv.group.position.set(t.pos.x, w.terrainAt(t.pos.x, t.pos.z), t.pos.z);
       tv.spin.rotation.y = time * 1.5;
@@ -852,14 +902,41 @@ export class WorldView {
       this.totemViews.delete(id);
     }
 
+    // Bursts: gold confetti for a disarm, a rising puff of spirit for a kill.
+    for (const e of sim.events) {
+      if (e.seq <= this.seenEventSeq) continue;
+      this.seenEventSeq = e.seq;
+      if (!e.at || dist(e.at, me.pos) > 60) continue;
+      const y = w.groundAt(e.at);
+      if (e.type === 'disarm') this.burst(e.at, y + 1.2, [0xffd54a, 0xfff2b0, 0xff8fa3, 0x8fd3ff], 40, 6, 9);
+      else if (e.type === 'kill') this.burst(e.at, y + 0.9, [0xdff6ff, 0xffffff], 24, 2.2, -1.5);
+      else if (e.type === 'block') this.burst(e.at, y + 1.1, [0xfff2b0], 10, 4, 6);
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const q = this.particles[i];
+      q.life -= dt;
+      if (q.life <= 0) {
+        this.scene.remove(q.mesh);
+        (q.mesh.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+        continue;
+      }
+      q.vel.y -= q.gravity * dt;
+      q.mesh.position.addScaledVector(q.vel, dt);
+      q.mesh.rotation.x += dt * 5;
+      q.mesh.rotation.y += dt * 3;
+      (q.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, q.life / (q.max * 0.5));
+    }
+
     // Arrows in flight.
     while (this.arrowViews.length < sim.arrows.length) this.arrowViews.push(this.makeArrow());
     this.arrowViews.forEach((g, i) => {
       const a: Arrow | undefined = sim.arrows[i];
       g.visible = !!a;
       if (!a) return;
-      g.position.set(a.pos.x, w.groundAt(a.pos) + 1.1, a.pos.z);
-      g.rotation.set(0, Math.atan2(a.dir.x, a.dir.z), 0);
+      g.position.set(a.pos.x, a.y, a.pos.z);
+      // Point along the flight path: nose up while rising, down while falling.
+      g.rotation.set(-Math.atan2(a.vy, ARROW_SPEED), Math.atan2(a.dir.x, a.dir.z), 0, 'YXZ');
     });
 
     // Third-person camera.
@@ -919,25 +996,69 @@ export class WorldView {
     pv.shield.visible = p.item === 'shield';
     const a = p.action;
     const swinging = a?.kind === 'swing';
-    if (pv.wasSwinging && !swinging) pv.follow = 0.25;
+    if (swinging) pv.swingStep = a.step ?? 0;
+    if (pv.wasSwinging && !swinging) this.startSlash(pv);
     pv.wasSwinging = swinging;
     pv.follow = Math.max(0, pv.follow - dt);
+    const step = pv.swingStep;
     if (swinging) {
-      // Raise the blade high: the telegraph a shield bearer watches for.
-      const k = Math.min(1, (sim.time - a.start) / SWORD_WINDUP);
-      pv.armR.rotation.x = -1.2 - 1.8 * k;
-      pv.body.rotation.y = -0.3 * k;
+      // Wind up: the telegraph a shield bearer watches for. Each combo step comes from another side.
+      const windup = Math.max(0.05, a.end - a.start);
+      const k = Math.min(1, (sim.time - a.start) / windup);
+      if (step === 0) {
+        pv.armR.rotation.x = -1.1 - 0.5 * k;
+        pv.armR.rotation.z = -0.35 - 1.0 * k; // out to the right
+        pv.body.rotation.y = -0.7 * k;
+      } else if (step === 1) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = -0.35 + 0.9 * k; // across to the left
+        pv.body.rotation.y = 0.7 * k;
+      } else {
+        pv.armR.rotation.x = -1.4 - 1.7 * k; // high overhead
+        pv.armR.rotation.z = -0.2;
+        pv.body.rotation.y = 0;
+        pv.body.rotation.x = -0.15 * k;
+      }
     } else if (pv.follow > 0) {
-      pv.armR.rotation.x = -0.4 + (0.25 - pv.follow) * 2;
-      pv.body.rotation.y = 0.35;
+      // Follow through, quickly sweeping across.
+      const k = 1 - pv.follow / 0.25;
+      if (step === 0) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = -1.35 + 1.9 * Math.min(1, k * 2);
+        pv.body.rotation.y = -0.7 + 1.4 * Math.min(1, k * 2);
+      } else if (step === 1) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = 0.55 - 1.9 * Math.min(1, k * 2);
+        pv.body.rotation.y = 0.7 - 1.4 * Math.min(1, k * 2);
+      } else {
+        pv.armR.rotation.x = -3.1 + 2.6 * Math.min(1, k * 2);
+        pv.body.rotation.x = 0.35;
+      }
+      const m = pv.trail.material as THREE.MeshBasicMaterial;
+      m.opacity = 0.7 * (pv.follow / 0.25);
     } else {
       pv.body.rotation.y = 0;
+      pv.armR.rotation.z = -0.35;
+      pv.trail.visible = false;
     }
     if (a?.kind === 'draw') {
+      // Bow arm out front; the other hand pulls the string back, slowly.
       const k = Math.min(1, (sim.time - a.start) / BOW_DRAW);
-      pv.armR.rotation.x = -1.5;
-      pv.armL.rotation.x = -1.5 + 0.1 * k;
-    } else if (p.item === 'bow' && !a) {
+      const ease = 1 - (1 - k) * (1 - k);
+      pv.armR.rotation.x = -1.55;
+      pv.armR.rotation.z = -0.1;
+      pv.armL.rotation.x = -1.55 + 0.5 * ease;
+      pv.armL.position.z = -0.25 * ease;
+      pv.body.rotation.y = -0.25 * ease;
+      pv.nocked.visible = true;
+      pv.nocked.position.set(-0.22, 0.8, 0.45 - 0.35 * ease);
+      // Full draw: a little tremble.
+      if (k >= 1) pv.nocked.position.y += Math.sin(sim.time * 40) * 0.006;
+    } else {
+      pv.nocked.visible = false;
+      pv.armL.position.z = 0;
+    }
+    if (p.item === 'bow' && !a) {
       pv.armR.rotation.x = Math.min(pv.armR.rotation.x, -0.4);
     }
     if (a?.kind === 'block') {
@@ -945,6 +1066,36 @@ export class WorldView {
       pv.armL.rotation.z = -0.5;
     } else {
       pv.armL.rotation.z = 0.35;
+    }
+  }
+
+  private burst(at: { x: number; z: number }, y: number, colors: number[], n: number, speed: number, gravity: number) {
+    for (let i = 0; i < n; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length], transparent: true, depthWrite: false });
+      const mesh = new THREE.Mesh(PARTICLE_GEO, mat);
+      mesh.position.set(at.x, y, at.z);
+      const a = Math.random() * Math.PI * 2;
+      const up = gravity > 0 ? 0.6 + Math.random() : 0.3 + Math.random() * 0.4;
+      const vel = new THREE.Vector3(Math.cos(a) * speed * Math.random(), up * speed, Math.sin(a) * speed * Math.random());
+      const max = 0.9 + Math.random() * 0.6;
+      this.scene.add(mesh);
+      this.particles.push({ mesh, vel, life: max, max, gravity });
+    }
+  }
+
+  /** The blade sweeps across: show its gleam along the arc it covers. */
+  private startSlash(pv: PlayerView) {
+    pv.follow = 0.25;
+    const t = pv.trail;
+    t.visible = true;
+    if (pv.swingStep === 2) {
+      t.geometry = SLASH_GEO.overhead;
+      t.rotation.set(0, -Math.PI / 2, 0);
+      t.position.set(0, 0.6, 0);
+    } else {
+      t.geometry = SLASH_GEO.flat;
+      t.rotation.set(-Math.PI / 2, 0, 0);
+      t.position.set(0, 1.0, 0);
     }
   }
 

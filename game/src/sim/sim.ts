@@ -50,28 +50,53 @@ export const HUNT_SPOTS = 3;
 export const TOTEM_RANGE = 2.5;
 export const QUEST_SECONDS = 60;
 export const PRESTIGE_PER_KILL = 20;
-export const PRESTIGE_PER_DISARM = 20;
+/** Disarming a devil is the big prize: harder and braver than a kill. */
+export const PRESTIGE_PER_DISARM = 50;
 /** A devil or angel totem returns somewhere else this long after its quest was taken. */
 export const QUEST_TOTEM_RESPAWN = 30;
 /** A revival totem disappears when used and appears somewhere else after this long. */
-export const REVIVE_TOTEM_RESPAWN = 6;
-export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 1, angel: 1, revive: 3 };
+export const REVIVE_TOTEM_RESPAWN = 3;
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 1, angel: 1, revive: 4 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
+/** Ghosts float quickly, so the walk to a revival totem does not take ages. */
+export const GHOST_SPEED = 1.5;
 /** Angels move faster, so they can catch up with the armed. */
 export const ANGEL_SPEED_BOOST = 1.3;
 
-/** A sword swing is telegraphed: the blade is raised this long before it strikes. */
+/**
+ * Sword combo: a slash from the right, a backhand from the left, then an overhead
+ * finisher with more reach. The first swing is raised longest (the telegraph); a
+ * follow-up pressed soon after a strike comes faster. Each strike lunges forward.
+ */
 export const SWORD_WINDUP = 0.4;
+export const SWORD_COMBO_WINDUP = 0.25;
+export const SWORD_FINISHER_WINDUP = 0.35;
+/** How long after a strike the next press continues the combo. */
+export const SWORD_COMBO_WINDOW = 0.7;
 export const SWORD_RANGE = 2.3;
-/** Half-angle of the swing, in radians. */
+export const SWORD_FINISHER_RANGE = 2.9;
+/** Half-angle of a slash, in radians. The overhead finisher is narrower. */
 export const SWORD_ARC = 1.1;
-export const SWORD_COOLDOWN = 1.0;
-export const BOW_DRAW = 0.55;
+export const SWORD_FINISHER_ARC = 0.55;
+export const SWORD_LUNGE = 0.7;
+/** Pause after a slash before the next, and after the finisher before starting over. */
+export const SWORD_RECOVER = 0.12;
+export const SWORD_FINISHER_RECOVER = 1.0;
+/** Drawing the bow takes a while: the archer is slow and exposed. */
+export const BOW_DRAW = 1.0;
 export const BOW_COOLDOWN = 1.8;
+/** Arrows fly in an arc under gravity, aimed to come down at the chosen distance. */
 export const ARROW_SPEED = 26;
-export const ARROW_RANGE = 40;
+export const ARROW_GRAVITY = 9.8;
+export const ARROW_MIN_RANGE = 6;
+export const ARROW_MAX_RANGE = 45;
+export const ARROW_DEFAULT_RANGE = 25;
+/** Arrows start at this height above the archer's feet. */
+export const ARROW_LAUNCH_HEIGHT = 1.3;
 export const ARROW_HIT_RADIUS = 0.55;
+/** Body height an arrow can hit. */
+export const PLAYER_HEIGHT = 1.8;
 /**
  * A raised shield blocks for this long; pressing again only works after the cooldown.
  * It is shorter than a sword's windup, so raising it before the swing starts is too early.
@@ -101,6 +126,8 @@ export interface PlayerInput {
   use: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
   aim?: number;
+  /** How far away a bow shot should come down (meters). */
+  aimDist?: number;
   /** Optional facing override (radians). */
   face?: number;
 }
@@ -124,6 +151,8 @@ export interface Action {
   kind: 'swing' | 'draw' | 'block';
   start: number;
   end: number;
+  /** For a swing: 0 slash from the right, 1 backhand from the left, 2 overhead finisher. */
+  step?: number;
 }
 
 export interface Player {
@@ -153,6 +182,8 @@ export interface Player {
   readyAt: number;
   /** Cannot be hit until this time (just revived). */
   safeUntil: number;
+  /** The last sword strike of a combo, and until when the next press continues it. */
+  combo: { step: number; until: number } | null;
   stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number };
   input: PlayerInput;
 }
@@ -204,7 +235,12 @@ export interface Arrow {
   id: number;
   owner: number;
   pos: Vec2;
+  /** Height above sea level. */
+  y: number;
+  /** Horizontal direction (unit). */
   dir: Vec2;
+  /** Vertical speed: arrows rise, then fall. */
+  vy: number;
   traveled: number;
 }
 
@@ -234,6 +270,7 @@ export type EventType =
   | 'quest'
   | 'questEnd'
   | 'swing'
+  | 'draw'
   | 'shoot'
   | 'block'
   | 'kill'
@@ -355,6 +392,7 @@ export class Sim {
       action: null,
       readyAt: 0,
       safeUntil: 0,
+      combo: null,
       stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0 },
       input: emptyInput(),
     };
@@ -490,7 +528,7 @@ export class Sim {
     let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
     if (p.item === 'shield') speed *= ANGEL_SPEED_BOOST;
     if (p.action) speed *= p.action.kind === 'block' ? 0.4 : 0.5;
-    if (p.ghost) speed = WALK_SPEED * 1.15;
+    if (p.ghost) speed = WALK_SPEED * GHOST_SPEED;
     if (moving && !p.ghost) {
       // Uphill is slower, downhill a little faster.
       const rise = this.world.groundAt(add(p.pos, norm(move))) - this.world.groundAt(p.pos);
@@ -653,7 +691,21 @@ export class Sim {
   }
 
   private relocateTotem(t: Totem, after: number) {
-    t.pos = this.findTotemSpot();
+    if (t.kind === 'revive') {
+      // Keep revival totems spread out, so a ghost anywhere has one within reach:
+      // of a few candidate spots, take the one furthest from the other revival totems.
+      let best = t.pos;
+      let bestGap = -1;
+      for (let i = 0; i < 12; i++) {
+        const c = this.findTotemSpot();
+        const gap = Math.min(...this.totems.filter((o) => o !== t && o.kind === 'revive').map((o) => dist(o.pos, c)), Infinity);
+        if (gap > bestGap) {
+          bestGap = gap;
+          best = c;
+        }
+      }
+      t.pos = best;
+    } else t.pos = this.findTotemSpot();
     t.readyAt = this.time + after;
   }
 
@@ -684,10 +736,12 @@ export class Sim {
     p.pickProgress = 0;
     const t = this.time;
     if (p.item === 'sword') {
-      p.action = { kind: 'swing', start: t, end: t + SWORD_WINDUP };
-      this.log('swing', `${p.name} raises a sword`, 'info', [p.id], p.pos);
+      const c = p.combo && t <= p.combo.until && p.combo.step < 2 ? p.combo.step + 1 : 0;
+      const windup = c === 0 ? SWORD_WINDUP : c === 1 ? SWORD_COMBO_WINDUP : SWORD_FINISHER_WINDUP;
+      p.action = { kind: 'swing', start: t, end: t + windup, step: c };
     } else if (p.item === 'bow') {
       p.action = { kind: 'draw', start: t, end: t + BOW_DRAW };
+      this.log('draw', `${p.name} draws the bow`, 'info', [p.id], p.pos);
     } else {
       p.action = { kind: 'block', start: t, end: t + BLOCK_TIME };
       p.readyAt = t + BLOCK_COOLDOWN;
@@ -708,13 +762,16 @@ export class Sim {
     if (this.time < a.end) return;
     p.action = null;
     if (a.kind === 'swing') {
-      p.readyAt = this.time + SWORD_COOLDOWN - SWORD_WINDUP;
-      this.strike(p);
+      const step = a.step ?? 0;
+      p.readyAt = this.time + (step === 2 ? SWORD_FINISHER_RECOVER : SWORD_RECOVER);
+      p.combo = step === 2 ? null : { step, until: this.time + SWORD_COMBO_WINDOW };
+      // Lunge into the strike.
+      this.moveBy(p, scale(fromHeading(p.facing), SWORD_LUNGE));
+      this.log('swing', `${p.name} swings a sword`, 'info', [p.id], p.pos);
+      this.strike(p, step);
     } else {
-      p.readyAt = this.time + BOW_COOLDOWN - BOW_DRAW;
-      const dir = fromHeading(p.facing);
-      this.arrows.push({ id: this.nextArrowId++, owner: p.id, pos: add(p.pos, scale(dir, PLAYER_RADIUS + 0.2)), dir, traveled: 0 });
-      this.log('shoot', `${p.name} shoots an arrow`, 'info', [p.id], p.pos);
+      p.readyAt = this.time + Math.max(0.3, BOW_COOLDOWN - BOW_DRAW);
+      this.shoot(p, input.aimDist);
     }
   }
 
@@ -723,11 +780,28 @@ export class Sim {
     return this.isBlocking(p) && Math.abs(angleDiff(heading(sub(from, p.pos)), p.facing)) <= BLOCK_ARC;
   }
 
-  private strike(p: Player) {
+  /** Fires an arrow in an arc that comes down at the aimed distance. */
+  private shoot(p: Player, aimDist?: number) {
+    const dir = fromHeading(p.facing);
+    const range = Math.min(ARROW_MAX_RANGE, Math.max(ARROW_MIN_RANGE, aimDist ?? ARROW_DEFAULT_RANGE));
+    const start = add(p.pos, scale(dir, PLAYER_RADIUS + 0.2));
+    const y = this.world.groundAt(p.pos) + ARROW_LAUNCH_HEIGHT;
+    // Land at chest height where the aim comes down: y(T) = target, T = range / speed.
+    const land = add(p.pos, scale(dir, range));
+    const targetY = this.world.groundAt(land) + 1.1;
+    const T = range / ARROW_SPEED;
+    const vy = (targetY - y + 0.5 * ARROW_GRAVITY * T * T) / T;
+    this.arrows.push({ id: this.nextArrowId++, owner: p.id, pos: start, y, dir, vy, traveled: 0 });
+    this.log('shoot', `${p.name} shoots an arrow`, 'info', [p.id], p.pos);
+  }
+
+  private strike(p: Player, step = 0) {
+    const range = step === 2 ? SWORD_FINISHER_RANGE : SWORD_RANGE;
+    const arc = step === 2 ? SWORD_FINISHER_ARC : SWORD_ARC;
     for (const q of this.players) {
       if (q === p || !this.canBeHit(q)) continue;
       const d = dist(p.pos, q.pos);
-      if (d > SWORD_RANGE || Math.abs(angleDiff(heading(sub(q.pos, p.pos)), p.facing)) > SWORD_ARC) continue;
+      if (d > range || Math.abs(angleDiff(heading(sub(q.pos, p.pos)), p.facing)) > arc) continue;
       if (this.shieldFaces(q, p.pos)) {
         this.log('block', `${q.name} blocked ${p.name}'s sword`, 'good', [q.id, p.id], q.pos);
         this.disarm(p, q);
@@ -749,18 +823,23 @@ export class Sim {
   private stepArrows(dt: number) {
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const a = this.arrows[i];
-      const step = ARROW_SPEED * dt;
       let gone = false;
       // Sub-steps so a fast arrow cannot skip over a player.
-      for (let s = 0; s < 3 && !gone; s++) {
-        a.pos = add(a.pos, scale(a.dir, step / 3));
-        a.traveled += step / 3;
-        if (a.traveled > ARROW_RANGE) gone = true;
-        else if (this.world.obstaclesNear(a.pos, 0.1).some((o) => dist(o.pos, a.pos) < o.radius)) gone = true;
-        else if (this.world.groundAt(a.pos) - this.world.groundAt(sub(a.pos, scale(a.dir, a.traveled))) > 3.5) gone = true;
+      const n = 4;
+      const h = dt / n;
+      for (let s = 0; s < n && !gone; s++) {
+        a.pos = add(a.pos, scale(a.dir, ARROW_SPEED * h));
+        a.y += a.vy * h - 0.5 * ARROW_GRAVITY * h * h;
+        a.vy -= ARROW_GRAVITY * h;
+        a.traveled += ARROW_SPEED * h;
+        const ground = this.world.groundAt(a.pos);
+        if (a.traveled > ARROW_MAX_RANGE * 1.6 || a.y < ground) gone = true; // stuck in the ground
+        else if (a.y < ground + 4 && this.world.obstaclesNear(a.pos, 0.1).some((o) => dist(o.pos, a.pos) < o.radius)) gone = true;
         else {
           for (const q of this.players) {
             if (q.id === a.owner || !this.canBeHit(q) || dist(q.pos, a.pos) > ARROW_HIT_RADIUS) continue;
+            const feet = this.world.groundAt(q.pos);
+            if (a.y < feet || a.y > feet + PLAYER_HEIGHT) continue; // over their head
             const shooter = this.player(a.owner);
             if (this.shieldFaces(q, sub(a.pos, a.dir))) {
               this.log('block', `${q.name} blocked an arrow${shooter ? ` from ${shooter.name}` : ''}`, 'good', [q.id, a.owner], q.pos);
@@ -816,7 +895,7 @@ export class Sim {
       by.prestige += PRESTIGE_PER_DISARM;
       bonus = ` (+${PRESTIGE_PER_DISARM})`;
     }
-    this.log('disarm', `${by.name} disarmed ${q.name}${bonus}`, 'good', [by.id, q.id], q.pos);
+    this.log('disarm', `${by.name} disarmed ${q.name}${bonus}!`, 'good', [by.id, q.id], q.pos);
   }
 
   // ---- the flower hunts ------------------------------------------------------

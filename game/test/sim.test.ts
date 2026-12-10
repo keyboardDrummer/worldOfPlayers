@@ -6,6 +6,9 @@ import { populate } from '../src/sim/roster';
 import {
   ABANDON_SECONDS,
   ARROW_SPEED,
+  BOW_DRAW,
+  SWORD_FINISHER_RECOVER,
+  SWORD_RECOVER,
   BLOCK_TIME,
   HUNT_SPOTS,
   PRESTIGE_PER_DISARM,
@@ -242,25 +245,56 @@ describe('totems, quests and combat', () => {
     expect(b.quest?.count).toBe(1);
   });
 
-  it('arrows fly, kill at a distance, and a shield facing them stops them', () => {
+  it('arrows arc to come down at the aimed distance, and a shield facing them stops them', () => {
     const { sim, a, b } = duel();
     giveQuest(sim, a, 'devil', 'bow');
     b.pos = v(a.pos.x, a.pos.z + 12);
-    a.input = { ...emptyInput(), use: true, aim: 0 };
-    run(sim, 0.6 + 12 / ARROW_SPEED + 0.1);
+    a.input = { ...emptyInput(), use: true, aim: 0, aimDist: 12 };
+    run(sim, BOW_DRAW + 0.05);
+    expect(sim.arrows.length).toBe(1);
+    const arrow = sim.arrows[0];
+    const startY = arrow.y;
+    run(sim, 0.2);
+    expect(arrow.y).toBeGreaterThan(startY); // it rises first
+    run(sim, 12 / ARROW_SPEED);
     expect(b.ghost).toBe(true);
+
+    // Aimed much further: it sails over the head of someone close by.
+    const far = duel(5);
+    giveQuest(far.sim, far.a, 'devil', 'bow');
+    far.b.pos = v(far.a.pos.x, far.a.pos.z + 12);
+    far.a.input = { ...emptyInput(), use: true, aim: 0, aimDist: 40 };
+    run(far.sim, BOW_DRAW + 0.05 + 14 / ARROW_SPEED);
+    expect(far.b.ghost).toBe(false);
 
     const d = duel(9);
     giveQuest(d.sim, d.a, 'devil', 'bow');
     giveQuest(d.sim, d.b, 'angel', 'shield');
     d.b.pos = v(d.a.pos.x, d.a.pos.z + 12);
-    d.a.input = { ...emptyInput(), use: true, aim: 0 };
-    run(d.sim, 0.6);
+    d.a.input = { ...emptyInput(), use: true, aim: 0, aimDist: 12 };
+    run(d.sim, BOW_DRAW + 0.05);
     expect(d.sim.arrows.length).toBe(1);
+    run(d.sim, 0.25);
     d.b.input = { ...emptyInput(), use: true, aim: Math.PI };
     run(d.sim, 12 / ARROW_SPEED);
     expect(d.b.ghost).toBe(false);
     expect(d.sim.arrows.length).toBe(0);
+  });
+
+  it('the sword chains a slash, a backhand and an overhead finisher', () => {
+    const { sim, a, b } = duel();
+    giveQuest(sim, a, 'devil', 'sword');
+    b.pos = v(a.pos.x + 30, a.pos.z); // nobody to hit: just the combo
+    const steps: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      a.input = { ...emptyInput(), use: true, aim: 0 };
+      sim.step(DT);
+      steps.push(a.action?.step ?? -1);
+      a.input = emptyInput();
+      run(sim, (a.action ? a.action.end - sim.time : 0) + SWORD_RECOVER + DT);
+      if (i === 2) run(sim, SWORD_FINISHER_RECOVER);
+    }
+    expect(steps).toEqual([0, 1, 2, 0]);
   });
 
   it('a ghost comes back at a revival totem, which then moves elsewhere', () => {
@@ -352,6 +386,8 @@ describe('AI players', () => {
     // How long each bot has been standing idle (not moving, picking or fighting).
     const idle = new Map<number, number>();
     let longestIdle = 0;
+    const ghostTime = new Map<number, number>();
+    let longestGhost = 0;
     run(sim, 900, () => {
       ai.update(DT);
       human.pos = v(150, 150); // out of the way
@@ -361,6 +397,9 @@ describe('AI players', () => {
         const t = still ? (idle.get(p.id) ?? 0) + DT : 0;
         idle.set(p.id, t);
         longestIdle = Math.max(longestIdle, t);
+        const g = p.ghost ? (ghostTime.get(p.id) ?? 0) + DT : 0;
+        ghostTime.set(p.id, g);
+        longestGhost = Math.max(longestGhost, g);
       }
     });
     // Bots always head somewhere to earn Prestige.
@@ -369,8 +408,10 @@ describe('AI players', () => {
     expect(seen.quest).toBeGreaterThan(3);
     expect(seen.kill).toBeGreaterThan(2);
     expect(seen.disarm).toBeGreaterThan(0);
-    // Every ghost but the most recent ones found a revival totem.
-    expect(seen.revive).toBeGreaterThanOrEqual(seen.kill - 2);
+    // Every ghost found a revival totem, except those still walking to one.
+    const ghosts = sim.players.filter((p) => p.ghost).length;
+    expect(seen.revive).toBe(seen.kill - ghosts);
+    expect(longestGhost).toBeLessThan(60);
     // Fighting does not crowd out the sport.
     expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBeGreaterThan(300);
   });
