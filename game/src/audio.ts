@@ -8,7 +8,23 @@
  * - urgent: the last 15 seconds of your own hunt, with hi-hats on top
  */
 export type Mood = 'calm' | 'hunt' | 'urgent';
-export type Sfx = 'claim' | 'pick' | 'trample' | 'end' | 'sense';
+export type Sfx =
+  | 'claim'
+  | 'pick'
+  | 'trample'
+  | 'end'
+  | 'sense'
+  | 'quest'
+  | 'questFar'
+  | 'swing'
+  | 'shoot'
+  | 'block'
+  | 'kill'
+  | 'disarm'
+  | 'revive'
+  | 'draw'
+  | 'celebrate'
+  | 'gasp';
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -298,6 +314,148 @@ export class Music {
       case 'end':
         [84, 79, 76, 72].forEach((n, i) => tone(n, i * 0.12, 0.5));
         break;
+      case 'quest':
+        // A low, solemn chord: you took a quest.
+        [48, 55, 60, 63].forEach((n, i) => tone(n, i * 0.04, 0.9, 'sawtooth', 0.07));
+        tone(72, 0.2, 0.6, 'sine', 0.12);
+        break;
+      case 'questFar':
+        tone(60, 0, 0.6, 'sine', 0.08);
+        break;
+      case 'swing':
+        this.whoosh(t);
+        break;
+      case 'draw':
+        this.creak(t);
+        break;
+      case 'gasp':
+        this.gasp(t);
+        break;
+      case 'celebrate':
+        // A bright fanfare with bells: a devil disarmed!
+        [72, 76, 79, 84].forEach((n, i) => tone(n, i * 0.08, 0.3, 'square', 0.06));
+        [84, 88, 91, 96].forEach((n, i) => tone(n, 0.36 + i * 0.05, 0.9, 'triangle', 0.16));
+        tone(60, 0.36, 1.0, 'sawtooth', 0.05);
+        for (let k = 0; k < 8; k++) tone(96 + ((k * 5) % 12), 0.5 + k * 0.06, 0.25, 'sine', 0.06);
+        break;
+      case 'shoot': {
+        // The string's twang, then the arrow's hiss.
+        const ctx2 = this.ctx!;
+        const g = this.env(t, 0.002, 0.3, 0.25, this.sfxBus);
+        const o = ctx2.createOscillator();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(220, t);
+        o.frequency.exponentialRampToValueAtTime(110, t + 0.2);
+        o.connect(g);
+        o.start(t);
+        o.stop(t + 0.3);
+        this.noiseHit(t + 0.02, 0.12, 0.35, 'highpass', 4000, this.sfxBus);
+        break;
+      }
+      case 'block':
+        // A wooden knock and a ring.
+        this.noiseHit(t, 0.4, 0.1, 'lowpass', 900, this.sfxBus);
+        tone(88, 0, 0.4, 'square', 0.05);
+        tone(95, 0.01, 0.3, 'sine', 0.08);
+        break;
+      case 'kill':
+        this.noiseHit(t, 0.3, 0.2, 'lowpass', 500, this.sfxBus);
+        this.gasp(t + 0.03);
+        [67, 63, 58].forEach((n, i) => tone(n, 0.45 + i * 0.14, 0.5, 'sine', 0.1));
+        break;
+      case 'disarm':
+        tone(79, 0, 0.12, 'square', 0.06);
+        [76, 83, 88].forEach((n, i) => tone(n, 0.08 + i * 0.07, 0.4));
+        break;
+      case 'revive':
+        [60, 64, 67, 72, 76, 79].forEach((n, i) => tone(n, i * 0.06, 0.8, 'sine', 0.12));
+        break;
     }
+  }
+
+  /** A sword cutting the air: a quick sweep of filtered noise. */
+  private whoosh(t: number) {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 2;
+    f.frequency.setValueAtTime(500, t);
+    f.frequency.exponentialRampToValueAtTime(3500, t + 0.12);
+    f.frequency.exponentialRampToValueAtTime(800, t + 0.25);
+    const g = this.env(t, 0.03, 0.5, 0.22, this.sfxBus);
+    src.connect(f).connect(g);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + 0.35);
+  }
+
+  /** A bow being drawn: a creaking, rising strain over the whole draw. */
+  private creak(t: number) {
+    const ctx = this.ctx!;
+    const dur = 0.95;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.12, t + 0.15);
+    g.gain.setValueAtTime(0.12, t + dur - 0.1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.connect(this.sfxBus);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 8;
+    f.frequency.setValueAtTime(300, t);
+    f.frequency.linearRampToValueAtTime(900, t + dur);
+    f.connect(g);
+    // Wood creak: a buzzy low tone with a stuttering pitch.
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(70, t);
+    o.frequency.linearRampToValueAtTime(130, t + dur);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 23;
+    const lg = ctx.createGain();
+    lg.gain.value = 18;
+    lfo.connect(lg).connect(o.frequency);
+    o.connect(f);
+    o.start(t);
+    lfo.start(t);
+    o.stop(t + dur + 0.05);
+    lfo.stop(t + dur + 0.05);
+  }
+
+  /** A short cartoon gasp or yelp: a falling voice through two vowel formants. */
+  private gasp(t: number) {
+    const ctx = this.ctx!;
+    const pitch = 380 + Math.random() * 260;
+    const dur = 0.45 + Math.random() * 0.2;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, t);
+    out.gain.exponentialRampToValueAtTime(0.5, t + 0.03);
+    out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    out.connect(this.sfxBus);
+    for (const [freq, q, level] of [
+      [800, 6, 1],
+      [1250, 8, 0.6],
+      [2600, 10, 0.25],
+    ]) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.setValueAtTime(freq, t);
+      f.frequency.linearRampToValueAtTime(freq * 0.8, t + dur);
+      f.Q.value = q;
+      const fg = ctx.createGain();
+      fg.gain.value = level;
+      f.connect(fg).connect(out);
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(pitch, t);
+      o.frequency.linearRampToValueAtTime(pitch * 1.25, t + 0.06);
+      o.frequency.exponentialRampToValueAtTime(pitch * 0.55, t + dur);
+      o.connect(f);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+    // Breath.
+    this.noiseHit(t, 0.12, dur * 0.6, 'bandpass', 1500, this.sfxBus);
   }
 }

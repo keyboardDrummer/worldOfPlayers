@@ -30,9 +30,12 @@ export class HumanInput {
       }
     });
     let dragging = false;
-    canvas.addEventListener('mousedown', () => {
+    canvas.addEventListener('mousedown', (e) => {
       if (!this.enabled) return;
-      if (document.pointerLockElement !== canvas) dragging = true;
+      // With the mouse locked, a left click attacks or raises the shield.
+      if (document.pointerLockElement === canvas) {
+        if (e.button === 0) this.pressed.add('Mouse0');
+      } else dragging = true;
     });
     window.addEventListener('mouseup', () => (dragging = false));
     document.addEventListener('mousemove', (e) => {
@@ -82,6 +85,9 @@ export class HumanInput {
       sprint: k('ShiftLeft') || k('ShiftRight'),
       interact: k('KeyE') || k('Space'),
       sense: this.consume('KeyQ'),
+      use: this.consume('KeyF') || this.consume('Mouse0'),
+      // Attacks and blocks go where the camera looks.
+      aim: yaw,
     };
   }
 }

@@ -5,9 +5,10 @@ import { HumanInput } from './input';
 import { Guest, Host, joinCode } from './net';
 import { WorldView, escapeHtml } from './render/view';
 import { AIDirector } from './sim/ai';
-import { AI_PLAYERS, populate } from './sim/roster';
+import { AI_PLAYERS, populate, worldOptionsFor } from './sim/roster';
 import { Rng } from './sim/math';
-import { Player, PlayerInput, Sim } from './sim/sim';
+import { ARROW_DEFAULT_RANGE, ARROW_MAX_RANGE, Player, PlayerInput, Sim } from './sim/sim';
+import { angleDiff, dist, heading, sub } from './sim/math';
 import { MAX_RANK, SKILL_BUDGET, SKILL_INFO, Skills, skillTotal } from './sim/skills';
 import { World } from './sim/world';
 
@@ -45,9 +46,11 @@ renderSkills();
 
 const renderRoster = () => {
   const n = Number($<HTMLSelectElement>('bots').value);
-  $('roster-help').innerHTML = n
-    ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
-    : 'Just you in the landscape.';
+  $('roster-help').innerHTML = !n
+    ? 'Just you in the landscape.'
+    : n <= AI_PLAYERS.length
+      ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
+      : `Everyone plays for themselves: ${n} AI builders, fighters and guardians. Big crowds get more hunt spots and totems.`;
 };
 $('bots').addEventListener('change', renderRoster);
 renderRoster();
@@ -95,13 +98,13 @@ $('start').addEventListener('click', async () => {
 
 /** Single player, and the host of a multiplayer game. */
 function startLocal(opts: Parameters<typeof populate>[2]) {
-  const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0);
+  const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0, worldOptionsFor(opts.bots));
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
   const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
   setupInvite(host);
   run(sim, me, (input, step) => {
-    me.input = input.read(step);
+    me.input = withAimDist(sim, me, input.read(step));
     ai.update(step);
     sim.step(step);
   }, { ai, host });
@@ -126,9 +129,9 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     let sendTimer = 0;
     let pending: PlayerInput | null = null;
     run(sim, me, (input, step) => {
-      const i = input.read(step);
+      const i = withAimDist(sim, me, input.read(step));
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense } : i;
+      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);
@@ -189,7 +192,8 @@ function run(
 ) {
   $('menu').style.display = 'none';
   const view = new WorldView($('app'), sim, me);
-  view.cameraYaw = Math.atan2(sim.arena.center.x - me.pos.x, sim.arena.center.z - me.pos.z);
+  const firstHunt = sim.nearestHunt(me.pos)!.arena.center;
+  view.cameraYaw = Math.atan2(firstHunt.x - me.pos.x, firstHunt.z - me.pos.z);
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);
@@ -205,10 +209,12 @@ function run(
 
   // Sound effects for what happens to or by the player, and the music's mood.
   let heardSeq = 0;
-  const near = (id: number) => {
+  const near = (id: number, r = 12) => {
     const p = sim.player(id);
-    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < 12;
+    return !!p && Math.hypot(p.pos.x - me.pos.x, p.pos.z - me.pos.z) < r;
   };
+  const close = (at: { x: number; z: number } | undefined, r: number) =>
+    !!at && Math.hypot(at.x - me.pos.x, at.z - me.pos.z) < r;
   let lastSenseUntil = -1;
   const sounds = () => {
     for (const e of sim.events) {
@@ -216,18 +222,30 @@ function run(
       heardSeq = e.seq;
       const [actor] = e.involves;
       const byMe = actor === me.id;
+      const mine = e.involves.includes(me.id);
       const sfx: Sfx | null =
-        e.type === 'claim' ? 'claim'
-        : e.type === 'end' ? (sim.inArena(me.pos) || e.involves.includes(me.id) ? 'end' : null)
+        e.type === 'claim' ? (byMe || close(e.at, 60) ? 'claim' : null)
+        : e.type === 'end' ? (close(e.at, 40) || mine ? 'end' : null)
         : e.type === 'pick' ? (byMe ? 'pick' : null)
         : e.type === 'trample' ? (byMe || near(actor) ? 'trample' : null)
+        : e.type === 'quest' ? (byMe ? 'quest' : close(e.at, 40) ? 'questFar' : null)
+        : e.type === 'swing' ? (byMe || close(e.at, 25) ? 'swing' : null)
+        : e.type === 'shoot' ? (byMe || close(e.at, 30) ? 'shoot' : null)
+        : e.type === 'block' ? (mine || close(e.at, 25) ? 'block' : null)
+        : e.type === 'kill' ? (mine || close(e.at, 30) ? 'kill' : null)
+        : e.type === 'disarm' ? (byMe ? 'celebrate' : mine || close(e.at, 30) ? 'disarm' : null)
+        : e.type === 'draw' ? (byMe || close(e.at, 20) ? 'draw' : null)
+        : e.type === 'revive' ? (byMe ? 'revive' : null)
         : null;
       if (sfx) music.play(sfx);
     }
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
-    const g = sim.game;
-    music.mood = !g ? 'calm' : sim.isHunting(me) && g.timeLeft < 15 ? 'urgent' : 'hunt';
+    const g = sim.huntOf(me)?.game;
+    music.mood = me.quest
+      ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
+      : g ? (g.timeLeft < 15 ? 'urgent' : 'hunt')
+      : 'calm';
     $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
   };
 
@@ -253,4 +271,25 @@ function run(
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+/**
+ * Bow range help: you choose the direction, and the arrow is lobbed to come down
+ * at the distance of whoever is closest to your line of aim.
+ */
+function withAimDist(sim: Sim, me: Player, i: PlayerInput): PlayerInput {
+  if (me.item !== 'bow' || i.aim === undefined) return i;
+  let best = ARROW_DEFAULT_RANGE;
+  let bestOff = 0.3;
+  for (const q of sim.players) {
+    if (q === me || q.ghost) continue;
+    const d = dist(me.pos, q.pos);
+    if (d > ARROW_MAX_RANGE) continue;
+    const off = Math.abs(angleDiff(heading(sub(q.pos, me.pos)), i.aim));
+    if (off < bestOff) {
+      bestOff = off;
+      best = d;
+    }
+  }
+  return { ...i, aimDist: best };
 }

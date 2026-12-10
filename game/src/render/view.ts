@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { Rng, dist, heading } from '../sim/math';
-import { Flower, PICK_TIME, Player, Sim } from '../sim/sim';
+import { Rng, angleDiff, dist, heading } from '../sim/math';
+import { ARROW_SPEED, Arrow, BOW_DRAW, Flower, PICK_TIME, Player, Sim, Totem, TotemKind } from '../sim/sim';
 import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -19,6 +19,94 @@ interface PlayerView {
   bob: number;
   blink: number;
   eyes: THREE.Mesh[];
+  sword: THREE.Object3D;
+  bow: THREE.Object3D;
+  shield: THREE.Object3D;
+  /** Little devil horns or an angel halo, worn during a quest. */
+  horns: THREE.Object3D;
+  halo: THREE.Object3D;
+  ghost: boolean;
+  /** Time left on the follow-through after a sword strike. */
+  follow: number;
+  wasSwinging: boolean;
+  /** Which combo step the current or last swing is. */
+  swingStep: number;
+  trail: THREE.Mesh;
+  nocked: THREE.Object3D;
+  labelObj: CSS2DObject;
+  labelHtml: string;
+  /** Drawn heading and speed, eased toward the simulated ones. */
+  yaw: number;
+  speed: number;
+  /** Whether this character casts shadows (only those near the camera do). */
+  shadows: boolean;
+}
+
+interface HuntMarker {
+  group: THREE.Group;
+  ring: THREE.Mesh;
+  flag: THREE.Mesh;
+  beacon: THREE.Mesh;
+  boundary: THREE.Mesh | null;
+  arenaId: number;
+}
+
+interface TotemView {
+  group: THREE.Group;
+  spin: THREE.Group;
+  beacon: THREE.Mesh;
+  kind: TotemKind;
+}
+
+const QUEST_LOOK = {
+  horn: new THREE.ConeGeometry(0.075, 0.28, 8),
+  hornMat: new THREE.MeshLambertMaterial({ color: 0xd8262a, emissive: 0x5a0808 }),
+  halo: new THREE.TorusGeometry(0.24, 0.035, 8, 24),
+  haloMat: new THREE.MeshBasicMaterial({ color: 0xffd54a }),
+};
+
+const TOTEM_LOOK: Record<TotemKind, { stone: number; glow: number; label: string }> = {
+  devil: { stone: 0x7a2a2a, glow: 0xff3b30, label: 'Devil totem' },
+  angel: { stone: 0xf2efe6, glow: 0xffd54a, label: 'Angel totem' },
+  revive: { stone: 0x7fa6b8, glow: 0x5ff0ff, label: 'Revival totem' },
+};
+
+const GHOST_MAT = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.38, depthWrite: false });
+const PARTICLE_GEO = new THREE.BoxGeometry(0.09, 0.09, 0.02);
+const SLASH_GEO = {
+  // A curved ribbon around the player, flat for slashes and upright for the overhead.
+  flat: new THREE.RingGeometry(0.7, 2.1, 24, 1, -Math.PI / 2 - 1.1, 2.2),
+  overhead: new THREE.RingGeometry(0.7, 2.7, 24, 1, -0.7, 2.4),
+};
+const SLASH_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 0.6,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+});
+const ARROW_GEO = {
+  shaft: new THREE.CylinderGeometry(0.02, 0.02, 0.8, 5),
+  tip: new THREE.ConeGeometry(0.05, 0.15, 6),
+  shaftMat: new THREE.MeshLambertMaterial({ color: 0x8a6a42 }),
+  tipMat: new THREE.MeshLambertMaterial({ color: 0x555555 }),
+};
+
+function makeBeacon(color: number, radius: number) {
+  const beacon = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, 120, 12, 1, true),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.25,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  beacon.position.y = 60;
+  return beacon;
 }
 
 const SKIN_TONES = [0xffdcc2, 0xf3c39b, 0xd99f74, 0xb57a52, 0x8a5a3c, 0xf7cfae];
@@ -65,12 +153,11 @@ export class WorldView {
   private players = new Map<number, PlayerView>();
   private flowers = new Map<number, FlowerView>();
   private sun!: THREE.DirectionalLight;
-  private marker = new THREE.Group();
-  private markerRing!: THREE.Mesh;
-  private markerFlag!: THREE.Mesh;
-  private beacon!: THREE.Mesh;
-  private boundary: THREE.Mesh | null = null;
-  private boundaryArena = -1;
+  private markers: HuntMarker[] = [];
+  private totemViews = new Map<number, TotemView>();
+  private arrowViews: THREE.Group[] = [];
+  private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
+  private seenEventSeq = 0;
   private senseBeam!: THREE.Mesh;
   private sparkleTexture = makeSparkleTexture();
   private flowerParts = {
@@ -135,7 +222,23 @@ export class WorldView {
 
     s.add(this.buildTerrain(w));
     // Plain meadow beyond the edge of the map, so the world does not end in the sky.
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), lambert(0x6f9f49));
+    // Ground to the horizon around the map, with the map itself cut out: valleys in the
+    // map dip below this plane, and it must never cover them.
+    const outerShape = new THREE.Shape();
+    outerShape.moveTo(-1000, -1000);
+    outerShape.lineTo(1000, -1000);
+    outerShape.lineTo(1000, 1000);
+    outerShape.lineTo(-1000, 1000);
+    outerShape.closePath();
+    const hole = new THREE.Path();
+    const H = w.halfSize;
+    hole.moveTo(-H, -H);
+    hole.lineTo(-H, H);
+    hole.lineTo(H, H);
+    hole.lineTo(H, -H);
+    hole.closePath();
+    outerShape.holes.push(hole);
+    const outer = new THREE.Mesh(new THREE.ShapeGeometry(outerShape), lambert(0x6f9f49));
     outer.rotation.x = -Math.PI / 2;
     outer.position.y = -3;
     s.add(outer);
@@ -188,43 +291,6 @@ export class WorldView {
       tufts.push(compose(x, w.terrainAt(x, z) + h / 2, z, rot(), 1, h, 1));
     }
     s.add(instanced(new THREE.ConeGeometry(0.07, 1, 4), lambert(0x5c9a3c), tufts, false));
-
-    // The marker stone sits in the middle of the current hunt area.
-    const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 1.2, 8), lambert(0x9a9a92, true));
-    stone.position.y = 0.5;
-    stone.castShadow = true;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2), lambert(0x8a6a42));
-    pole.position.y = 2.1;
-    this.markerFlag = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.2, 0.7),
-      new THREE.MeshLambertMaterial({ color: 0x55cc55, side: THREE.DoubleSide }),
-    );
-    this.markerFlag.position.set(0.62, 3.3, 0);
-    this.markerRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 2.6, 48),
-      new THREE.MeshBasicMaterial({ color: 0x55cc55, transparent: true, opacity: 0.7, depthWrite: false }),
-    );
-    this.markerRing.rotation.x = -Math.PI / 2;
-    this.markerRing.position.y = 0.12;
-    this.beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.6, 0.6, 120, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0x55cc55,
-        transparent: true,
-        opacity: 0.25,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        fog: false,
-      }),
-    );
-    this.beacon.position.y = 60;
-    const sign = document.createElement('div');
-    sign.className = 'marker-label';
-    sign.textContent = 'Flower hunt';
-    const signObj = new CSS2DObject(sign);
-    signObj.position.y = 4.2;
-    this.marker.add(stone, pole, this.markerFlag, this.markerRing, this.beacon, signObj);
-    s.add(this.marker);
 
     // Sixth sense beam.
     this.senseBeam = new THREE.Mesh(
@@ -340,13 +406,39 @@ export class WorldView {
     return g;
   }
 
-  /** A soft glowing ring on the ground marks the edge of the hunt area (no fence). */
-  private updateBoundary(a: Arena) {
-    if (this.boundaryArena === a.id) return;
-    this.boundaryArena = a.id;
-    if (this.boundary) {
-      this.scene.remove(this.boundary);
-      this.boundary.geometry.dispose();
+  /** The marker stone, flag and light beam in the middle of a hunt spot. */
+  private buildMarker(): HuntMarker {
+    const group = new THREE.Group();
+    const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 1.2, 8), lambert(0x9a9a92, true));
+    stone.position.y = 0.5;
+    stone.castShadow = true;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2), lambert(0x8a6a42));
+    pole.position.y = 2.1;
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.2, 0.7),
+      new THREE.MeshLambertMaterial({ color: 0x55cc55, side: THREE.DoubleSide }),
+    );
+    flag.position.set(0.62, 3.3, 0);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 2.6, 48),
+      new THREE.MeshBasicMaterial({ color: 0x55cc55, transparent: true, opacity: 0.7, depthWrite: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.12;
+    const beacon = makeBeacon(0x55cc55, 0.6);
+    // No floating label: the flag and light beam mark the spot.
+    group.add(stone, pole, flag, ring, beacon);
+    this.scene.add(group);
+    return { group, ring, flag, beacon, boundary: null, arenaId: -1 };
+  }
+
+  /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
+  private placeMarker(m: HuntMarker, a: Arena) {
+    if (m.arenaId === a.id) return;
+    m.arenaId = a.id;
+    if (m.boundary) {
+      this.scene.remove(m.boundary);
+      m.boundary.geometry.dispose();
     }
     const w = this.sim.world;
     const verts: number[] = [];
@@ -367,12 +459,86 @@ export class WorldView {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     geo.setIndex(idx);
-    this.boundary = new THREE.Mesh(
+    m.boundary = new THREE.Mesh(
       geo,
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }),
     );
-    this.scene.add(this.boundary);
-    this.marker.position.set(a.center.x, w.terrainAt(a.center.x, a.center.z), a.center.z);
+    this.scene.add(m.boundary);
+    m.group.position.set(a.center.x, w.terrainAt(a.center.x, a.center.z), a.center.z);
+  }
+
+  /** Devil, angel and revival totems: carved pillars with a light beam while they are there. */
+  private totemView(t: Totem): TotemView {
+    let tv = this.totemViews.get(t.id);
+    if (tv) return tv;
+    const group = new THREE.Group();
+    const look = TOTEM_LOOK[t.kind];
+    const stoneMat = lambert(look.stone, true);
+    const glowMat = new THREE.MeshBasicMaterial({ color: look.glow });
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 2.2, 7), stoneMat);
+    pillar.position.y = 1.1;
+    pillar.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), stoneMat);
+    cap.position.y = 2.35;
+    cap.castShadow = true;
+    group.add(pillar, cap);
+    // Two glowing eyes on the head.
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), glowMat);
+      eye.position.set(0.17 * side, 2.4, 0.43);
+      group.add(eye);
+    }
+    const spin = new THREE.Group();
+    spin.position.y = 2.35;
+    if (t.kind === 'devil') {
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.6, 8), lambert(0x2a1010));
+        horn.position.set(0.32 * side, 0.4, 0);
+        horn.rotation.z = -0.5 * side;
+        group.add(horn);
+        horn.position.y += 2.35;
+      }
+      // A sword and a bow hang on the pillar.
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, 0.02), lambert(0xd8dde4));
+      blade.position.set(0.5, 1.2, 0.2);
+      blade.rotation.z = 0.3;
+      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.035, 6, 16, Math.PI), lambert(0x7a4a22));
+      bow.position.set(-0.5, 1.2, 0.2);
+      bow.rotation.z = Math.PI / 2;
+      group.add(blade, bow);
+    } else if (t.kind === 'angel') {
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.05, 8, 24), glowMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 0.75;
+      spin.add(halo);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), lambert(0xffffff));
+        wing.scale.set(0.25, 1, 0.6);
+        wing.position.set(0.62 * side, 1.7, -0.15);
+        wing.rotation.z = 0.4 * side;
+        group.add(wing);
+      }
+      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.08, 16), lambert(0xd9b44a));
+      shield.rotation.x = Math.PI / 2;
+      shield.position.set(0, 1.2, 0.5);
+      group.add(shield);
+    } else {
+      // A floating ring of light: come back to life here.
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 8, 28), glowMat);
+      ring.position.y = 0.9;
+      spin.add(ring);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), glowMat);
+      orb.position.y = 0.9;
+      spin.add(orb);
+    }
+    group.add(spin);
+    const beacon = makeBeacon(look.glow, 0.45);
+    group.add(beacon);
+    // No label: the shape, colour and light beam tell the totems apart.
+    this.scene.add(group);
+    tv = { group, spin, beacon, kind: t.kind };
+    this.totemViews.set(t.id, tv);
+    return tv;
   }
 
   // ---- dynamic -------------------------------------------------------------
@@ -462,6 +628,58 @@ export class WorldView {
       sprout.add(leaf);
     }
     head.add(sprout);
+    // Quest looks: small red horns for the devil's hunters, a golden halo for the angel's.
+    const horns = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const horn = mesh(QUEST_LOOK.horn, QUEST_LOOK.hornMat, 0.24 * side, 0.34, 0.04, false);
+      horn.rotation.z = -0.45 * side;
+      horns.add(horn);
+    }
+    const halo = mesh(QUEST_LOOK.halo, QUEST_LOOK.haloMat, 0, 0.62, 0, false);
+    halo.rotation.x = Math.PI / 2;
+    horns.visible = halo.visible = false;
+    head.add(horns, halo);
+
+    // Quest gear, shown only while held. The right hand holds a sword or a bow, the left a shield.
+    const sword = new THREE.Group();
+    const blade = mesh(new THREE.BoxGeometry(0.07, 0.75, 0.025), lambert(0xdfe5ec), 0, -0.62, 0.1);
+    const guard = mesh(new THREE.BoxGeometry(0.28, 0.05, 0.06), lambert(0x8a6a42), 0, -0.25, 0.1);
+    const hilt = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.15, 6), lambert(0x5a3a22), 0, -0.17, 0.1);
+    sword.add(blade, guard, hilt);
+    sword.position.y = -0.1;
+    sword.rotation.x = Math.PI;
+    const bow = new THREE.Group();
+    const limb = mesh(new THREE.TorusGeometry(0.42, 0.03, 6, 18, Math.PI), lambert(0x7a4a22), 0, 0, 0);
+    limb.rotation.y = Math.PI / 2;
+    const string = mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.84, 4), lambert(0xeeeeee), 0, 0, 0, false);
+    string.rotation.x = Math.PI / 2;
+    bow.add(limb, string);
+    bow.position.set(0, -0.3, 0.05);
+    bow.rotation.x = Math.PI / 2;
+    const shield = new THREE.Group();
+    const board = mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 18), lambert(0xd9b44a), 0, 0, 0);
+    const boss = mesh(new THREE.SphereGeometry(0.08, 8, 6), lambert(0xfff2b0), 0, 0.04, 0);
+    shield.add(board, boss);
+    shield.position.set(0.06, -0.24, 0.14);
+    shield.rotation.x = Math.PI / 2;
+    shield.rotation.z = Math.PI / 2;
+    armR.add(sword, bow);
+    // An arrow on the string while drawing; it slides back as the string is pulled.
+    const nocked = new THREE.Group();
+    const nShaft = mesh(ARROW_GEO.shaft, ARROW_GEO.shaftMat, 0, 0, 0, false);
+    nShaft.rotation.x = Math.PI / 2;
+    const nTip = mesh(ARROW_GEO.tip, ARROW_GEO.tipMat, 0, 0, 0.45, false);
+    nTip.rotation.x = Math.PI / 2;
+    nocked.add(nShaft, nTip);
+    nocked.position.set(-0.2, 0.8, 0.5);
+    nocked.visible = false;
+    body.add(nocked);
+    // The gleam of a slash.
+    const trail = new THREE.Mesh(SLASH_GEO.flat, SLASH_MAT.clone());
+    trail.visible = false;
+    root.add(trail);
+    armL.add(shield);
+    sword.visible = bow.visible = shield.visible = false;
 
     body.add(legL, legR, torso, armL, armR, head);
     root.add(body);
@@ -478,7 +696,7 @@ export class WorldView {
     obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -545,9 +763,25 @@ export class WorldView {
 
     for (const p of sim.players) {
       const pv = this.playerView(p);
+      // With big crowds, skip what is far away: no model beyond 120 m, no name tag beyond 45 m, no shadow beyond 30 m.
+      const dView = dist(p.pos, me.pos);
+      pv.root.visible = dView < 120;
+      if (!pv.root.visible) continue;
+      pv.labelObj.visible = p === me || dView < 45;
+      const shadows = dView < 30;
+      if (shadows !== pv.shadows) {
+        pv.shadows = shadows;
+        pv.body.traverse((o) => {
+          if (o instanceof THREE.Mesh && o.material !== GHOST_MAT && o !== pv.trail) o.castShadow = shadows;
+        });
+      }
       pv.root.position.set(p.pos.x, w.groundAt(p.pos), p.pos.z);
-      pv.root.rotation.y = p.facing;
-      const speed = Math.hypot(p.vel.x, p.vel.z);
+      // Turn and change pace smoothly: AI steering adjusts many times a second, and
+      // drawing every small change made heads and bodies stutter.
+      pv.yaw += angleDiff(p.facing, pv.yaw) * Math.min(1, dt * (p.action ? 25 : 12));
+      pv.root.rotation.y = pv.yaw;
+      pv.speed += (Math.hypot(p.vel.x, p.vel.z) - pv.speed) * Math.min(1, dt * 5);
+      const speed = pv.speed;
       pv.bob += dt * (speed * 2.6 + 0.8);
       const picking = p.pickTarget !== null;
       const moving = Math.min(1, speed / 3);
@@ -559,6 +793,13 @@ export class WorldView {
       pv.legR.rotation.x = picking ? -0.9 : -swing;
       pv.armL.rotation.x = picking ? -1.2 + Math.sin(time * 14) * 0.2 : -swing * 0.9;
       pv.armR.rotation.x = picking ? -1.2 - Math.sin(time * 14) * 0.2 : swing * 0.9;
+      this.poseGear(p, pv, dt);
+      if (p.ghost !== pv.ghost) this.setGhost(pv, p.ghost);
+      if (p.ghost) {
+        // Ghosts float.
+        pv.body.position.y = 0.35 + Math.sin(time * 2.5 + p.id) * 0.12;
+        pv.legL.rotation.x = pv.legR.rotation.x = 0.3;
+      }
       pv.head.rotation.z = Math.sin(pv.bob * 0.8) * 0.06 * moving + idle;
       pv.head.rotation.x = picking ? 0.3 : 0;
       // Blink now and then.
@@ -566,11 +807,10 @@ export class WorldView {
       const closed = pv.blink < 0.12;
       if (pv.blink < 0) pv.blink = 2 + Math.random() * 4;
       for (const e of pv.eyes) e.scale.y = closed ? 0.15 : 1.2;
-      const hunting = sim.isHunting(p);
-      pv.label.innerHTML =
+      const html =
         `<span class="dot" style="background:${hex(p.color)}"></span>${escapeHtml(p.name)}` +
-        ` <span class="prestige">★ ${p.prestige}</span>` +
-        (hunting ? ' <span class="tag">hunting</span>' : '');
+        ` <span class="prestige">★ ${p.prestige}</span>`;
+      if (pv.labelHtml !== html) pv.label.innerHTML = pv.labelHtml = html;
       pv.pickBar.style.display = picking ? 'block' : 'none';
       (pv.pickBar.firstChild as HTMLDivElement).style.width = `${Math.min(100, (p.pickProgress / PICK_TIME) * 100)}%`;
     }
@@ -620,20 +860,87 @@ export class WorldView {
       this.senseBeam.visible = false;
     }
 
-    // The hunt area: boundary ring and marker. Green when free, pink while a hunt runs, grey while resting.
-    this.updateBoundary(sim.arena);
-    let color = 0x55cc55;
-    if (sim.game) color = 0xff5fa2;
-    else if (sim.time < sim.arenaFreeAt) color = 0x999999;
-    for (const m of [this.markerRing, this.markerFlag, this.beacon, this.boundary!]) {
-      (m.material as THREE.MeshBasicMaterial).color.setHex(color);
+    // Hunt spots: boundary ring and marker. Green when free, pink while a hunt runs, grey while resting.
+    while (this.markers.length < sim.hunts.length) this.markers.push(this.buildMarker());
+    this.markers.forEach((m, i) => {
+      const h = sim.hunts[i];
+      m.group.visible = !!h;
+      if (m.boundary) m.boundary.visible = !!h;
+      if (!h) return;
+      this.placeMarker(m, h.arena);
+      let color = 0x55cc55;
+      if (h.game) color = 0xff5fa2;
+      else if (sim.time < h.freeAt) color = 0x999999;
+      for (const o of [m.ring, m.flag, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
+      (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(time * 2);
+      // The beacon guides players from afar and fades when you are close.
+      const dm = dist(me.pos, h.arena.center);
+      (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
+      m.flag.rotation.y = Math.sin(time * 2) * 0.25;
+    });
+
+    // Totems: there while ready; gone (respawning elsewhere) otherwise.
+    const liveTotems = new Set<number>();
+    for (const t of sim.totems) {
+      liveTotems.add(t.id);
+      const tv = this.totemView(t);
+      const ready = t.readyAt <= sim.time;
+      tv.group.visible = ready;
+      if (!ready) continue;
+      tv.group.position.set(t.pos.x, w.terrainAt(t.pos.x, t.pos.z), t.pos.z);
+      tv.spin.rotation.y = time * 1.5;
+      tv.spin.position.y = 2.35 + Math.sin(time * 2 + t.id) * 0.1;
+      const dt2 = dist(me.pos, t.pos);
+      // Ghosts look for revival totems; the living for quests.
+      const relevant = me.ghost ? t.kind === 'revive' : t.kind !== 'revive';
+      (tv.beacon.material as THREE.MeshBasicMaterial).opacity = relevant ? Math.min(0.3, Math.max(0, (dt2 - 10) / 60)) : 0.04;
     }
-    (this.markerRing.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
-    (this.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(time * 2);
-    // The beacon guides players from afar and fades when you are close.
-    const dm = dist(me.pos, sim.arena.center);
-    (this.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
-    this.markerFlag.rotation.y = Math.sin(time * 2) * 0.25;
+    for (const [id, tv] of this.totemViews) {
+      if (liveTotems.has(id)) continue;
+      tv.group.traverse((o) => {
+        if (o instanceof CSS2DObject) o.element.remove();
+      });
+      this.scene.remove(tv.group);
+      this.totemViews.delete(id);
+    }
+
+    // Bursts: gold confetti for a disarm, a rising puff of spirit for a kill.
+    for (const e of sim.events) {
+      if (e.seq <= this.seenEventSeq) continue;
+      this.seenEventSeq = e.seq;
+      if (!e.at || dist(e.at, me.pos) > 60) continue;
+      const y = w.groundAt(e.at);
+      if (e.type === 'disarm') this.burst(e.at, y + 1.2, [0xffd54a, 0xfff2b0, 0xff8fa3, 0x8fd3ff], 40, 6, 9);
+      else if (e.type === 'kill') this.burst(e.at, y + 0.9, [0xdff6ff, 0xffffff], 24, 2.2, -1.5);
+      else if (e.type === 'block') this.burst(e.at, y + 1.1, [0xfff2b0], 10, 4, 6);
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const q = this.particles[i];
+      q.life -= dt;
+      if (q.life <= 0) {
+        this.scene.remove(q.mesh);
+        (q.mesh.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+        continue;
+      }
+      q.vel.y -= q.gravity * dt;
+      q.mesh.position.addScaledVector(q.vel, dt);
+      q.mesh.rotation.x += dt * 5;
+      q.mesh.rotation.y += dt * 3;
+      (q.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, q.life / (q.max * 0.5));
+    }
+
+    // Arrows in flight.
+    while (this.arrowViews.length < sim.arrows.length) this.arrowViews.push(this.makeArrow());
+    this.arrowViews.forEach((g, i) => {
+      const a: Arrow | undefined = sim.arrows[i];
+      g.visible = !!a;
+      if (!a) return;
+      g.position.set(a.pos.x, a.y, a.pos.z);
+      // Point along the flight path: nose up while rising, down while falling.
+      g.rotation.set(-Math.atan2(a.vy, ARROW_SPEED), Math.atan2(a.dir.x, a.dir.z), 0, 'YXZ');
+    });
 
     // Third-person camera.
     const target = new THREE.Vector3(me.pos.x, w.groundAt(me.pos) + 1.4, me.pos.z);
@@ -669,6 +976,147 @@ export class WorldView {
 
     this.renderer.render(this.scene, this.camera);
     this.labels.render(this.scene, this.camera);
+  }
+
+  private makeArrow(): THREE.Group {
+    const g = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.rotation.x = Math.PI / 2; // cylinders point along y; arrows fly along +z
+    const shaft = new THREE.Mesh(ARROW_GEO.shaft, ARROW_GEO.shaftMat);
+    const tip = new THREE.Mesh(ARROW_GEO.tip, ARROW_GEO.tipMat);
+    tip.position.y = 0.45;
+    inner.add(shaft, tip);
+    g.add(inner);
+    this.scene.add(g);
+    return g;
+  }
+
+  /** Arms and gear for swinging, drawing and blocking. */
+  private poseGear(p: Player, pv: PlayerView, dt: number) {
+    const sim = this.sim;
+    pv.horns.visible = !p.ghost && p.quest?.kind === 'devil';
+    pv.halo.visible = !p.ghost && p.quest?.kind === 'angel';
+    pv.sword.visible = p.item === 'sword';
+    pv.bow.visible = p.item === 'bow';
+    pv.shield.visible = p.item === 'shield';
+    const a = p.action;
+    const swinging = a?.kind === 'swing';
+    if (swinging) pv.swingStep = a.step ?? 0;
+    if (pv.wasSwinging && !swinging) this.startSlash(pv);
+    pv.wasSwinging = swinging;
+    pv.follow = Math.max(0, pv.follow - dt);
+    const step = pv.swingStep;
+    if (swinging) {
+      // Wind up: the telegraph a shield bearer watches for. Each combo step comes from another side.
+      const windup = Math.max(0.05, a.end - a.start);
+      const k = Math.min(1, (sim.time - a.start) / windup);
+      if (step === 0) {
+        pv.armR.rotation.x = -1.1 - 0.5 * k;
+        pv.armR.rotation.z = -0.35 - 1.0 * k; // out to the right
+        pv.body.rotation.y = -0.7 * k;
+      } else if (step === 1) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = -0.35 + 0.9 * k; // across to the left
+        pv.body.rotation.y = 0.7 * k;
+      } else {
+        pv.armR.rotation.x = -1.4 - 1.7 * k; // high overhead
+        pv.armR.rotation.z = -0.2;
+        pv.body.rotation.y = 0;
+        pv.body.rotation.x = -0.15 * k;
+      }
+    } else if (pv.follow > 0) {
+      // Follow through, quickly sweeping across.
+      const k = 1 - pv.follow / 0.25;
+      if (step === 0) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = -1.35 + 1.9 * Math.min(1, k * 2);
+        pv.body.rotation.y = -0.7 + 1.4 * Math.min(1, k * 2);
+      } else if (step === 1) {
+        pv.armR.rotation.x = -1.5;
+        pv.armR.rotation.z = 0.55 - 1.9 * Math.min(1, k * 2);
+        pv.body.rotation.y = 0.7 - 1.4 * Math.min(1, k * 2);
+      } else {
+        pv.armR.rotation.x = -3.1 + 2.6 * Math.min(1, k * 2);
+        pv.body.rotation.x = 0.35;
+      }
+      const m = pv.trail.material as THREE.MeshBasicMaterial;
+      m.opacity = 0.7 * (pv.follow / 0.25);
+    } else {
+      pv.body.rotation.y = 0;
+      pv.armR.rotation.z = -0.35;
+      pv.trail.visible = false;
+    }
+    if (a?.kind === 'draw') {
+      // Bow arm out front; the other hand pulls the string back, slowly.
+      const k = Math.min(1, (sim.time - a.start) / BOW_DRAW);
+      const ease = 1 - (1 - k) * (1 - k);
+      pv.armR.rotation.x = -1.55;
+      pv.armR.rotation.z = -0.1;
+      pv.armL.rotation.x = -1.55 + 0.5 * ease;
+      pv.armL.position.z = -0.25 * ease;
+      pv.body.rotation.y = -0.25 * ease;
+      pv.nocked.visible = true;
+      pv.nocked.position.set(-0.22, 0.8, 0.45 - 0.35 * ease);
+      // Full draw: a little tremble.
+      if (k >= 1) pv.nocked.position.y += Math.sin(sim.time * 40) * 0.006;
+    } else {
+      pv.nocked.visible = false;
+      pv.armL.position.z = 0;
+    }
+    if (p.item === 'bow' && !a) {
+      pv.armR.rotation.x = Math.min(pv.armR.rotation.x, -0.4);
+    }
+    if (a?.kind === 'block') {
+      pv.armL.rotation.x = -1.45;
+      pv.armL.rotation.z = -0.5;
+    } else {
+      pv.armL.rotation.z = 0.35;
+    }
+  }
+
+  private burst(at: { x: number; z: number }, y: number, colors: number[], n: number, speed: number, gravity: number) {
+    for (let i = 0; i < n; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length], transparent: true, depthWrite: false });
+      const mesh = new THREE.Mesh(PARTICLE_GEO, mat);
+      mesh.position.set(at.x, y, at.z);
+      const a = Math.random() * Math.PI * 2;
+      const up = gravity > 0 ? 0.6 + Math.random() : 0.3 + Math.random() * 0.4;
+      const vel = new THREE.Vector3(Math.cos(a) * speed * Math.random(), up * speed, Math.sin(a) * speed * Math.random());
+      const max = 0.9 + Math.random() * 0.6;
+      this.scene.add(mesh);
+      this.particles.push({ mesh, vel, life: max, max, gravity });
+    }
+  }
+
+  /** The blade sweeps across: show its gleam along the arc it covers. */
+  private startSlash(pv: PlayerView) {
+    pv.follow = 0.25;
+    const t = pv.trail;
+    t.visible = true;
+    if (pv.swingStep === 2) {
+      t.geometry = SLASH_GEO.overhead;
+      t.rotation.set(0, -Math.PI / 2, 0);
+      t.position.set(0, 0.6, 0);
+    } else {
+      t.geometry = SLASH_GEO.flat;
+      t.rotation.set(-Math.PI / 2, 0, 0);
+      t.position.set(0, 1.0, 0);
+    }
+  }
+
+  private setGhost(pv: PlayerView, ghost: boolean) {
+    pv.ghost = ghost;
+    pv.root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      if (ghost) {
+        o.userData.mat = o.material;
+        o.material = GHOST_MAT;
+        o.castShadow = false;
+      } else if (o.userData.mat) {
+        o.material = o.userData.mat;
+        o.castShadow = true;
+      }
+    });
   }
 }
 
