@@ -44,7 +44,6 @@ interface HuntMarker {
   ring: THREE.Mesh;
   flag: THREE.Mesh;
   beacon: THREE.Mesh;
-  sign: HTMLDivElement;
   boundary: THREE.Mesh | null;
   arenaId: number;
 }
@@ -417,14 +416,10 @@ export class WorldView {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.12;
     const beacon = makeBeacon(0x55cc55, 0.6);
-    const sign = document.createElement('div');
-    sign.className = 'marker-label';
-    sign.textContent = 'Flower hunt';
-    const signObj = new CSS2DObject(sign);
-    signObj.position.y = 4.2;
-    group.add(stone, pole, flag, ring, beacon, signObj);
+    // No floating label: the flag and light beam mark the spot.
+    group.add(stone, pole, flag, ring, beacon);
     this.scene.add(group);
-    return { group, ring, flag, beacon, sign, boundary: null, arenaId: -1 };
+    return { group, ring, flag, beacon, boundary: null, arenaId: -1 };
   }
 
   /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
@@ -873,8 +868,6 @@ export class WorldView {
       const dm = dist(me.pos, h.arena.center);
       (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
       m.flag.rotation.y = Math.sin(time * 2) * 0.25;
-      const label = h.game ? `Flower hunt · ${Math.max(0, Math.ceil(h.game.timeLeft))}s` : 'Flower hunt';
-      if (m.sign.textContent !== label) m.sign.textContent = label;
     });
 
     // Totems: there while ready; gone (respawning elsewhere) otherwise.
