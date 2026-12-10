@@ -1,6 +1,21 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
 import { Vec2, clampLen, dist, v } from './sim/math';
-import { ARROW_GRAVITY, ARROW_SPEED, Arrow, Flower, GameResult, HuntSpot, Player, PlayerInput, Sim, SimEvent, Totem, emptyInput } from './sim/sim';
+import {
+  ARROW_GRAVITY,
+  ARROW_SPEED,
+  Arrow,
+  BALL_GRAVITY,
+  BallField,
+  Flower,
+  GameResult,
+  HuntSpot,
+  Player,
+  PlayerInput,
+  Sim,
+  SimEvent,
+  Totem,
+  emptyInput,
+} from './sim/sim';
 import { Skills, isValidBuild } from './sim/skills';
 
 /**
@@ -35,6 +50,7 @@ interface Snapshot {
   t: 'snap';
   time: number;
   hunts: HuntSpot[];
+  fields: BallField[];
   totems: Totem[];
   arrows: Arrow[];
   players: PlayerState[];
@@ -185,6 +201,7 @@ export class Host {
         use: p.input.use || !!i?.use,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
+        ...(typeof i?.face === 'number' && Number.isFinite(i.face) ? { face: i.face } : {}),
       };
     }
   }
@@ -216,6 +233,7 @@ export function makeSnapshot(sim: Sim): Snapshot {
     t: 'snap',
     time: sim.time,
     hunts: sim.hunts,
+    fields: sim.fields,
     totems: sim.totems,
     arrows: sim.arrows,
     players: sim.players.map(({ input: _input, ...rest }) => rest),
@@ -284,6 +302,7 @@ export class Guest {
   apply(sim: Sim, s: Snapshot) {
     sim.time = s.time;
     sim.hunts.splice(0, sim.hunts.length, ...s.hunts);
+    sim.fields.splice(0, sim.fields.length, ...s.fields);
     sim.totems.splice(0, sim.totems.length, ...s.totems);
     sim.arrows.splice(0, sim.arrows.length, ...s.arrows);
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);
@@ -316,7 +335,14 @@ export class Guest {
 
   /** Glide drawn positions toward the latest snapshot, to hide the 20 Hz updates. */
   smooth(sim: Sim, dt: number) {
-    // Arrows fly on between snapshots.
+    // Keep-up balls and arrows fly on between snapshots.
+    for (const f of sim.fields) {
+      const b = f.ball;
+      if (!b) continue;
+      b.pos = v(b.pos.x + b.vel.x * dt, b.pos.z + b.vel.z * dt);
+      b.y += b.vy * dt;
+      b.vy -= BALL_GRAVITY * dt;
+    }
     for (const a of sim.arrows) {
       a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);
       a.y += a.vy * dt;

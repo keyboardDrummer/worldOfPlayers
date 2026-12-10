@@ -24,7 +24,10 @@ export type Sfx =
   | 'revive'
   | 'draw'
   | 'celebrate'
-  | 'gasp';
+  | 'gasp'
+  | 'bounce'
+  | 'catch'
+  | 'drop';
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -369,6 +372,30 @@ export class Music {
         break;
       case 'revive':
         [60, 64, 67, 72, 76, 79].forEach((n, i) => tone(n, i * 0.06, 0.8, 'sine', 0.12));
+        break;
+      case 'bounce': {
+        // A soft, hollow pop of a ball being hit.
+        const g = this.env(t, 0.002, 0.3, 0.18, this.sfxBus);
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(330, t);
+        o.frequency.exponentialRampToValueAtTime(140, t + 0.12);
+        o.connect(g);
+        o.start(t);
+        o.stop(t + 0.2);
+        this.noiseHit(t, 0.12, 0.05, 'bandpass', 1200, this.sfxBus);
+        break;
+      }
+      case 'catch':
+        // Your catch: the pop, and a bright little chime because it paid.
+        this.play('bounce');
+        tone(79, 0.05, 0.2);
+        tone(86, 0.11, 0.3);
+        break;
+      case 'drop':
+        // A dull thud on the grass and a falling sigh.
+        this.noiseHit(t, 0.3, 0.15, 'lowpass', 400, this.sfxBus);
+        [67, 64, 60].forEach((n, i) => tone(n, 0.1 + i * 0.1, 0.3, 'sine', 0.08));
         break;
     }
   }

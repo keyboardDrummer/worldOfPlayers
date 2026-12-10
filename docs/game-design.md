@@ -236,6 +236,14 @@ Priority is a mix of how simple the game is to build and how well it shows off t
 | 9 | Cart race | Race carts or vehicles on a dirt track. Needs vehicles to be built first. | Driving, Repair | Damage carts, block the track, place explosives |
 | 10 | Treasure dig | Clues point to buried chests in a field. Dig up as many as you can before time runs out; wrong spots waste time. | Sixth sense: quests, Foraging, Endurance | Follow the digger and dig first, fill holes back in, plant fake chests |
 
+### Keep-up (R)
+
+A ball has to be kept in the air. When it comes down on a player it bounces off in the direction that player
+faces, too far for them to catch it again, so nobody can score alone. Every catch pays the passer and the
+catcher the same Prestige. Catches in a row multiply the pay, capped at ×3 (decided) so long rallies by good
+players do not get too powerful. Anyone but the last toucher may catch, so passers-by can join a rally, and
+predators can break one up. Main skills: Running, Sight (judging where it lands). Prototyped next to Flower hunt.
+
 ### Open questions
 
 - *Open:* do sport games pay enough Prestige to matter, or are they mostly for fun and practice?

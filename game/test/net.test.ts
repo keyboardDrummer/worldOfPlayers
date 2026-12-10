@@ -27,6 +27,7 @@ describe('multiplayer snapshots', () => {
     expect(mirror.hunts[0].game?.startedBy).toBe(me.id);
     expect(mirror.hunts.map((h) => h.arena)).toEqual(host.hunts.map((h) => h.arena));
     expect(mirror.totems).toEqual(host.totems);
+    expect(mirror.fields.map((f) => f.arena)).toEqual(host.fields.map((f) => f.arena));
     expect(mirror.players.map((p) => [p.id, p.name, p.prestige])).toEqual(host.players.map((p) => [p.id, p.name, p.prestige]));
     expect(mirror.players[1].pos.x).toBeCloseTo(host.players[1].pos.x, 3);
     expect(mirror.flowers.length).toBe(host.flowers.length);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { Rng, angleDiff, dist, heading } from '../sim/math';
-import { ARROW_SPEED, Arrow, BOW_DRAW, Flower, PICK_TIME, Player, Sim, Totem, TotemKind } from '../sim/sim';
+import { ARROW_SPEED, Arrow, BOW_DRAW, BallField, Flower, PICK_TIME, Player, Sim, Totem, TotemKind } from '../sim/sim';
 import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -50,6 +50,16 @@ interface HuntMarker {
   boundary: THREE.Mesh | null;
   arenaId: number;
 }
+
+/** A keep-up ball in flight, its shadow on the ground, and a ring where it comes down. */
+interface BallView {
+  ball: THREE.Group;
+  shadow: THREE.Mesh;
+  landing: THREE.Mesh;
+}
+
+/** Keep-up posts: blue when free, orange during a rally, grey while resting. */
+const KEEPUP_COLORS = { free: 0x4fc3f7, rally: 0xffa726, rest: 0x999999 };
 
 interface TotemView {
   group: THREE.Group;
@@ -154,6 +164,8 @@ export class WorldView {
   private flowers = new Map<number, FlowerView>();
   private sun!: THREE.DirectionalLight;
   private markers: HuntMarker[] = [];
+  private fieldMarkers: HuntMarker[] = [];
+  private ballViews: BallView[] = [];
   private totemViews = new Map<number, TotemView>();
   private arrowViews: THREE.Group[] = [];
   private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
@@ -430,6 +442,46 @@ export class WorldView {
     group.add(stone, pole, flag, ring, beacon);
     this.scene.add(group);
     return { group, ring, flag, beacon, boundary: null, arenaId: -1 };
+  }
+
+  /** A keep-up post: the hunt marker's stone and pole, with a ball on top instead of a flag. */
+  private buildFieldMarker(): HuntMarker {
+    const m = this.buildMarker();
+    m.flag.visible = false;
+    const top = this.makeBall(0.32);
+    top.position.y = 3.9;
+    m.group.add(top);
+    return m;
+  }
+
+  /** A beach ball: coloured segments around a white core. */
+  private makeBall(r: number): THREE.Group {
+    const g = new THREE.Group();
+    const colors = [0xff5252, 0xffffff, 0x40c4ff, 0xffffff, 0xffd740, 0xffffff];
+    colors.forEach((c, i) => {
+      const seg = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 12, 10, (i / colors.length) * Math.PI * 2, (Math.PI * 2) / colors.length),
+        lambert(c),
+      );
+      g.add(seg);
+    });
+    return g;
+  }
+
+  private makeBallView(): BallView {
+    const ball = this.makeBall(0.3);
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.35, 20),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    const landing = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.0, 32),
+      new THREE.MeshBasicMaterial({ color: KEEPUP_COLORS.rally, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    landing.rotation.x = -Math.PI / 2;
+    this.scene.add(ball, shadow, landing);
+    return { ball, shadow, landing };
   }
 
   /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
@@ -880,6 +932,35 @@ export class WorldView {
       m.flag.rotation.y = Math.sin(time * 2) * 0.25;
     });
 
+    // Keep-up fields: the post, the edge of the field, and the ball with its shadow and landing ring.
+    while (this.fieldMarkers.length < sim.fields.length) this.fieldMarkers.push(this.buildFieldMarker());
+    while (this.ballViews.length < sim.fields.length) this.ballViews.push(this.makeBallView());
+    sim.fields.forEach((f: BallField, i) => {
+      const m = this.fieldMarkers[i];
+      this.placeMarker(m, f.arena);
+      const color = f.ball ? KEEPUP_COLORS.rally : sim.time < f.freeAt ? KEEPUP_COLORS.rest : KEEPUP_COLORS.free;
+      for (const o of [m.ring, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
+      (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 2);
+      const dm = dist(me.pos, f.arena.center);
+      (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
+      const bv = this.ballViews[i];
+      const b = f.ball;
+      bv.ball.visible = bv.shadow.visible = bv.landing.visible = !!b;
+      if (!b) return;
+      bv.ball.position.set(b.pos.x, b.y, b.pos.z);
+      bv.ball.rotation.set(time * 3, time * 2, 0);
+      const ground = w.groundAt(b.pos);
+      bv.shadow.position.set(b.pos.x, ground + 0.06, b.pos.z);
+      const above = Math.max(0, b.y - ground);
+      bv.shadow.scale.setScalar(1 + above * 0.08);
+      (bv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.08, 0.35 - above * 0.03);
+      // The ring shows where it comes down, pulsing faster as it gets close.
+      bv.landing.position.set(b.target.x, w.groundAt(b.target) + 0.08, b.target.z);
+      const k = b.vy < 0 ? 1 + Math.max(0, 3 - above) : 1;
+      bv.landing.scale.setScalar(1 + 0.15 * Math.sin(time * 6 * k));
+    });
+
     // Totems: there while ready; gone (respawning elsewhere) otherwise.
     const liveTotems = new Set<number>();
     for (const t of sim.totems) {
@@ -914,6 +995,8 @@ export class WorldView {
       if (e.type === 'disarm') this.burst(e.at, y + 1.2, [0xffd54a, 0xfff2b0, 0xff8fa3, 0x8fd3ff], 40, 6, 9);
       else if (e.type === 'kill') this.burst(e.at, y + 0.9, [0xdff6ff, 0xffffff], 24, 2.2, -1.5);
       else if (e.type === 'block') this.burst(e.at, y + 1.1, [0xfff2b0], 10, 4, 6);
+      else if (e.type === 'pass') this.burst(e.at, y + 2, [0xff5252, 0x40c4ff, 0xffd740, 0xffffff], 14, 3, 5);
+      else if (e.type === 'drop') this.burst(e.at, y + 0.2, [0x8a6a42, 0x6b5b3a], 10, 2, 8);
     }
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const q = this.particles[i];

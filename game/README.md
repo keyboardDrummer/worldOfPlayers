@@ -46,7 +46,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| E (hold) | Start a hunt at the marker stone; take a totem's quest; revive as a ghost; pick a flower |
+| E (hold) | Start a hunt at the marker stone; serve at a keep-up post; take a totem's quest; revive as a ghost; pick a flower |
 | F or click | Attack (sword or bow) or raise the shield, toward where the camera looks |
 | Q | Sixth sense: a light beam marks the nearest flower |
 | M | Music on or off |
@@ -66,6 +66,28 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | Main skills: Sight, Sixth sense: quests, Running | 12 skill points to spend before playing. Sight sets how far you see flowers (and bush-hidden ones), Sixth sense the range and recharge of the flower sense, Running sprint speed and stamina |
 | Prestige visible on every player | Shown on name tags and the leaderboard |
 | Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of three revival totems; each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+
+## Keep-up
+
+A second sport game, next to the flower hunts. Three keep-up fields stand on open grass, each marked by a post
+with a beach ball on top: blue when free, orange during a rally, grey for a moment after a drop.
+
+| Rule | In the prototype |
+| --- | --- |
+| Serve | Press E at the post. The ball flies toward where you look |
+| Touch | A falling ball that comes down on a player bounces off toward where that player faces. On a keep-up field your character faces where the camera looks, so the mouse aims |
+| Too far to catch yourself | Every touch sends the ball 12 m in a 2.6 s arc. Whoever touched it last cannot touch it again, so you always need someone else |
+| Catch | Pays the passer and the catcher the same: 10 Prestige each, ×2 for the second catch in a row, then ×3 at most |
+| Drop | The ball touching the ground ends the rally and the streak; the post rests 3 s |
+| Arenas stay open | Anyone except the last toucher may catch, including passers-by, and a devil can cut the catcher down |
+| Help | The ball casts a shadow, and a ring on the ground marks where it comes down |
+
+Bots play it too. The player allowed to touch the ball who is nearest to where it comes down runs there and
+turns toward whoever stands about a pass away; the others wait on a ring around the post. Bots misjudge where
+the ball lands by up to about a meter and a half (less with good Sight, more when careless), so rallies end.
+They leave a catch to a human only when that human is already close to where the ball comes down. Keep-up needs
+company, so bots rarely start at an empty field; a human at a field draws them in. The numbers live in the
+keep-up section at the top of `src/sim/sim.ts`.
 
 ## Totems and fights
 
@@ -118,6 +140,6 @@ away, so a very near hunt still wins but a deserted one beats a popular one at a
 
 ## Not in this prototype
 
-Directional combat, wounds, the wider world and other sport games. The open design questions in
+Directional combat, wounds, the wider world and the other sport games. The open design questions in
 the Sport games section (whether interferers should gain, queues for the arena, how much Prestige sports pay)
 are answered here with simple placeholder choices that are easy to change.
