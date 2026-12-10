@@ -115,9 +115,11 @@ export function botProfiles(n: number): BotProfile[] {
 
 /** Bigger crowds get more hunt spots and totems, so there is room for everyone. */
 export function worldOptionsFor(bots: number) {
+  // Flower spots, devil totems and angel totems come in a 4 : 2 : 1 ratio.
+  const unit = 1 + Math.floor(bots / 24);
   return {
-    huntSpots: 3 + Math.floor(bots / 8),
-    totems: { devil: 3 + Math.floor(bots / 6), angel: 1 + Math.floor(bots / 15), revive: 4 + Math.floor(bots / 8) },
+    huntSpots: 4 * unit,
+    totems: { devil: 2 * unit, angel: unit, revive: 4 + Math.floor(bots / 8) },
   };
 }
 

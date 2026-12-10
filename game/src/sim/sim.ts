@@ -44,7 +44,7 @@ export const PRESTIGE_PER_FLOWER = 10;
 export const ABANDON_SECONDS = 15;
 export const ARENA_REST_SECONDS = 3;
 /** How many flower hunt spots exist at once. Each moves after its hunt ends. */
-export const HUNT_SPOTS = 3;
+export const HUNT_SPOTS = 4;
 
 // ---- totems, quests and combat ------------------------------------------------
 export const TOTEM_RANGE = 2.5;
@@ -57,7 +57,7 @@ export const QUEST_TOTEM_RESPAWN = 15;
 /** A revival totem disappears when used and appears somewhere else after this long. */
 export const REVIVE_TOTEM_RESPAWN = 3;
 /** Devils outnumber angels: fights should be common. */
-export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 3, angel: 1, revive: 4 };
+export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 2, angel: 1, revive: 4 };
 /** After reviving, a player cannot be hit for a moment. */
 export const REVIVE_SAFE_SECONDS = 3;
 /** Ghosts float quickly, so the walk to a revival totem does not take ages. */
