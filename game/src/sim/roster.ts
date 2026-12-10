@@ -138,10 +138,9 @@ export function populate(sim: Sim, ai: AIDirector, opts: SetupOptions): Player {
     pos: { ...sp },
   });
   botProfiles(Math.min(MAX_BOTS, opts.bots)).forEach((b, i) => {
-    // The first ones in a row next to the human, the rest scattered around.
-    let pos = v(sp.x - 12 + i * 5, sp.z + 6);
-    if (i >= 6 || sim.world.blocked(pos) || sim.world.obstaclesNear(pos, 1).length > 0)
-      pos = sim.world.findLand(new Rng(i + 1), sp, 3, i >= 6 ? 20 + i : 12);
+    // Anywhere on dry land across the map, so the start is not crowded.
+    const w = sim.world;
+    const pos = w.findLand(new Rng(sim.world.seed * 31 + i + 1), v(0, 0), 0, w.halfSize * 1.4);
     const p = sim.addPlayer({ name: b.name, color: b.color, skills: b.skills, pos });
     ai.add(p, b.personality);
   });
