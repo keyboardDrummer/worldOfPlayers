@@ -14,6 +14,8 @@ export type Sfx =
   | 'trample'
   | 'end'
   | 'sense'
+  | 'seek'
+  | 'found'
   | 'quest'
   | 'questFar'
   | 'swing'
@@ -314,6 +316,15 @@ export class Music {
         break;
       case 'sense':
         [88, 91, 96].forEach((n, i) => tone(n, i * 0.05, 0.6, 'sine', 0.08));
+        break;
+      case 'seek':
+        // The finding spell: a slow, shimmering rise.
+        [76, 81, 84, 88, 93].forEach((n, i) => tone(n, i * 0.08, 0.9, 'sine', 0.07));
+        break;
+      case 'found':
+        // A happy little fanfare: you found a totem.
+        [72, 76, 79, 84].forEach((n, i) => tone(n, i * 0.07, 0.25, 'triangle', 0.2));
+        [84, 88, 91, 96].forEach((n) => tone(n, 0.32, 0.9, 'sine', 0.09));
         break;
       case 'end':
         [84, 79, 76, 72].forEach((n, i) => tone(n, i * 0.12, 0.5));

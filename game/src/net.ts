@@ -16,7 +16,9 @@ import {
   Totem,
   emptyInput,
 } from './sim/sim';
-import { Skills, isValidBuild } from './sim/skills';
+import { SeekKind, Skills, isValidBuild } from './sim/skills';
+
+const SEEK_KINDS: SeekKind[] = ['any', 'devil', 'angel', 'revive'];
 
 /**
  * Multiplayer, hosted in a browser.
@@ -199,6 +201,7 @@ export class Host {
         sprint: !!i?.sprint,
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
+        ...(p.input.seek || SEEK_KINDS.includes(i?.seek as SeekKind) ? { seek: p.input.seek ?? (i.seek as SeekKind) } : {}),
         use: p.input.use || !!i?.use,
         hold: !!i?.hold,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),

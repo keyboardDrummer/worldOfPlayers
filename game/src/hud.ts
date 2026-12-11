@@ -8,16 +8,25 @@ import {
   Player,
   ShootGame,
   Sim,
+  Totem,
   TotemKind,
+  TotemMemory,
   compassDir,
 } from './sim/sim';
 import { Vec2 } from './sim/math';
-import { senseCooldown, staminaMax } from './sim/skills';
+import { SENSE_COST, SeekKind, seekCost, senseMax, staminaMax } from './sim/skills';
 import { WorldView, escapeHtml } from './render/view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const TOTEM_COLORS: Record<TotemKind, string> = { devil: '#ff3b30', angel: '#ffd54a', revive: '#5ff0ff' };
+const TOTEM_NAMES: Record<TotemKind, string> = { devil: 'devil totem', angel: 'angel totem', revive: 'revival totem' };
+/** The choices on the totem finding screen, with their key. */
+const SEEK_CHOICES: { kind: SeekKind; key: string; label: string }[] = [
+  { kind: 'any', key: '1', label: 'Any totem' },
+  { kind: 'devil', key: '2', label: '<span class="devil">Devil</span> totem' },
+  { kind: 'angel', key: '3', label: '<span class="angel">Angel</span> totem' },
+];
 const SHOOT_FREE = '#6ab7ff';
 const SHOOT_RUNNING = '#ff9f40';
 const pigeonsLeft = (sim: Sim, g: ShootGame) =>
@@ -37,7 +46,20 @@ export class Hud {
   private stamina = $<HTMLDivElement>('stamina-fill');
   private sense = $<HTMLDivElement>('sense-fill');
   private senseLabel = $('sense-label');
+  private senseGhost: boolean | null = null;
   private compass = $('compass');
+  private compassHtml = '';
+  private seekMenu = $('seek-menu');
+  private seekMenuOpen = false;
+  private found = $('found');
+  private foundTimer = 0;
+  /** The totems you found: only these are on your map. */
+  readonly memory = new TotemMemory();
+  private memoryPrimed = false;
+  /** Cast a totem finding spell (wired to the input by the game loop). */
+  onSeek: (kind: SeekKind) => void = () => {};
+  /** You just found a totem (the game loop adds the sound and sparkles). */
+  onFound: (t: Totem) => void = () => {};
   private feed = $('feed');
   private board = $('board');
   private result = $('result');
@@ -57,7 +79,18 @@ export class Hud {
   ) {
     $('hud').style.display = 'block';
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyX' && !(e.target instanceof HTMLInputElement)) this.closeResult();
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.code === 'KeyX') this.closeResult();
+      if (e.code === 'KeyT') {
+        // A ghost has only one thing to look for.
+        if (this.me.ghost) this.onSeek('revive');
+        else this.setSeekMenu(!this.seekMenuOpen);
+      }
+      if (this.seekMenuOpen) {
+        if (e.code === 'Escape') this.setSeekMenu(false);
+        const choice = SEEK_CHOICES.find((c) => e.code === `Digit${c.key}` || e.code === `Numpad${c.key}`);
+        if (choice) this.chooseSeek(choice.kind);
+      }
       if (e.code === 'Tab') {
         e.preventDefault(); // hold Tab for the whole map; the browser would move focus
         this.setBigMap(true);
@@ -67,6 +100,27 @@ export class Hud {
       if (e.code === 'Tab') this.setBigMap(false);
     });
     window.addEventListener('blur', () => this.setBigMap(false));
+    this.seekMenu.innerHTML =
+      '<div class="title">Find a totem <small>Sixth sense</small></div>' +
+      SEEK_CHOICES.map(
+        (c) =>
+          `<button data-kind="${c.kind}"><kbd>${c.key}</kbd><span class="label">${c.label}</span><span class="cost">${seekCost(c.kind)}</span></button>`,
+      ).join('') +
+      '<p class="small">A compass leads you to the nearest one for a while. <kbd>T</kbd> closes.</p>';
+    for (const b of this.seekMenu.querySelectorAll('button')) {
+      b.addEventListener('click', () => this.chooseSeek(b.dataset.kind as SeekKind));
+    }
+  }
+
+  private setSeekMenu(open: boolean) {
+    this.seekMenuOpen = open && !this.me.ghost;
+    this.seekMenu.style.display = this.seekMenuOpen ? 'block' : 'none';
+  }
+
+  private chooseSeek(kind: SeekKind) {
+    if (this.me.senseEnergy < seekCost(kind)) return;
+    this.onSeek(kind);
+    this.setSeekMenu(false);
   }
 
   update(dt: number) {
@@ -75,26 +129,52 @@ export class Hud {
     // Meters every frame.
     this.stamina.style.width = `${(me.stamina / staminaMax(me.skills)) * 100}%`;
     this.stamina.classList.toggle('exhausted', me.exhausted);
-    const cd = senseCooldown(me.skills);
-    this.sense.style.width = `${(1 - me.senseCooldown / cd) * 100}%`;
-    this.senseLabel.textContent = me.senseCooldown > 0 ? `Sixth sense ${Math.ceil(me.senseCooldown)}s` : 'Sixth sense ready (Q)';
+    this.sense.style.width = `${(me.senseEnergy / senseMax(me.skills)) * 100}%`;
+    const cheapest = me.ghost ? SENSE_COST.revive : Math.min(SENSE_COST.flower, SENSE_COST.any);
+    this.sense.classList.toggle('low', me.senseEnergy < cheapest);
+    if (this.senseGhost !== me.ghost) {
+      this.senseGhost = me.ghost;
+      this.senseLabel.innerHTML = me.ghost
+        ? 'Sixth sense · <kbd>Q</kbd> the way back'
+        : 'Sixth sense · <kbd>Q</kbd> flower · <kbd>T</kbd> totem';
+    }
+    if (this.seekMenuOpen) {
+      if (me.ghost) this.setSeekMenu(false);
+      for (const b of this.seekMenu.querySelectorAll('button')) {
+        b.disabled = me.senseEnergy < seekCost(b.dataset.kind as SeekKind);
+      }
+    }
 
-    // Compass arrow toward a sensed flower.
+    // Compass arrows toward a sensed flower and toward the totem the finding spell leads to.
+    const compassRows: string[] = [];
+    const arrow = (to: Vec2, color = '') =>
+      `<span class="arrow" style="transform:rotate(${-angleDiff(heading(sub(to, me.pos)), this.view.cameraYaw)}rad)${color ? `;color:${color}` : ''}">▲</span>`;
     const sensed = me.sense && me.sense.flowerId !== null ? sim.flower(me.sense.flowerId) : undefined;
     if (me.sense && me.sense.flowerId === null) {
-      this.compass.style.display = 'block';
-      this.compass.innerHTML = '<span class="none">No flower within range</span>';
+      compassRows.push('<div class="none">No flower within range</div>');
     } else if (sensed && sensed.state === 'growing') {
-      const rel = angleDiff(heading(sub(sensed.pos, me.pos)), this.view.cameraYaw);
-      this.compass.style.display = 'block';
-      this.compass.innerHTML = `<span class="arrow" style="transform:rotate(${-rel}rad)">▲</span><span>${Math.round(dist(me.pos, sensed.pos))} m</span>`;
-    } else {
-      this.compass.style.display = 'none';
+      compassRows.push(`<div>${arrow(sensed.pos)}<span>${Math.round(dist(me.pos, sensed.pos))} m</span></div>`);
     }
+    const sought = sim.seekTarget(me);
+    if (me.seek && sought && sought.readyAt <= sim.time) {
+      compassRows.push(
+        `<div class="seek">${arrow(sought.pos, TOTEM_COLORS[sought.kind])}<span>${TOTEM_NAMES[sought.kind]} · ${Math.round(dist(me.pos, sought.pos))} m</span></div>`,
+      );
+    } else if (me.seek) {
+      compassRows.push(`<div class="none">Sensing… no ${me.seek.kind === 'any' ? 'totem' : TOTEM_NAMES[me.seek.kind]} is out right now</div>`);
+    }
+    this.compass.style.display = compassRows.length ? 'block' : 'none';
+    const compassHtml = compassRows.join('');
+    if (this.compassHtml !== compassHtml) this.compass.innerHTML = this.compassHtml = compassHtml;
 
     this.slowTimer -= dt;
     if (this.slowTimer > 0) return;
     this.slowTimer = 0.1;
+
+    // Finding a totem is a happy moment (not at the very start, for what is already in view).
+    const fresh = this.memory.update(sim, me);
+    if (this.memoryPrimed) for (const t of fresh) this.celebrate(t);
+    this.memoryPrimed = true;
 
     // Status line: ghost, quest, hunt, or where to go.
     const spot = sim.huntOf(me);
@@ -103,10 +183,9 @@ export class Hud {
     const sg = range?.game;
     const q = me.quest;
     if (me.ghost) {
-      const t = this.nearestTotem('revive');
       this.status.innerHTML =
-        '<b>You are a ghost.</b> Walk to a <span class="revive">revival totem</span> (cyan light) and press <kbd>E</kbd> to come back' +
-        (t ? ` · nearest ${Math.round(dist(me.pos, t.pos))} m ${compassDir(me.pos, t.pos)}` : ' · one will appear soon');
+        '<b>You are a ghost.</b> Find a <span class="revive">revival totem</span> (cyan) and press <kbd>E</kbd> to come back' +
+        (me.seek ? '' : me.senseEnergy >= SENSE_COST.revive ? ' · <kbd>Q</kbd> senses the way' : ' · your Sixth sense is refilling');
     } else if (q) {
       const left = fmt(q.until - sim.time);
       this.status.innerHTML =
@@ -249,18 +328,16 @@ export class Hud {
     return `${Math.round(dist(this.me.pos, c))} m ${compassDir(this.me.pos, c)}`;
   }
 
-  private nearestTotem(kind: TotemKind) {
-    let best;
-    let bestD = Infinity;
-    for (const t of this.sim.totems) {
-      if (t.kind !== kind || t.readyAt > this.sim.time) continue;
-      const d = dist(this.me.pos, t.pos);
-      if (d < bestD) {
-        bestD = d;
-        best = t;
-      }
-    }
-    return best;
+  private celebrate(t: Totem) {
+    this.onFound(t);
+    const name = TOTEM_NAMES[t.kind];
+    this.found.innerHTML = `You found ${/^[aeiou]/.test(name) ? 'an' : 'a'} <b class="${t.kind}">${name}</b>!`;
+    // Restart the pop-in animation.
+    this.found.style.display = 'none';
+    void this.found.offsetWidth;
+    this.found.style.display = 'block';
+    clearTimeout(this.foundTimer);
+    this.foundTimer = window.setTimeout(() => (this.found.style.display = 'none'), 2600);
   }
 
   private showResult(r: GameResult) {
@@ -409,9 +486,10 @@ export class Hud {
       if ((pg.state !== 'perched' && pg.state !== 'flying') || !sim.canSeePigeon(me, pg)) continue;
       ctx.fillRect(tx(pg.pos.x) - 1.5 * k, tz(pg.pos.z) - 1.5 * k, 3 * k, 3 * k);
     }
-    // Totems as small diamonds.
-    for (const t of sim.totems) {
-      if (t.readyAt > sim.time) continue;
+    // The totems you found, as small diamonds: where you last saw them (fainter when out of sight).
+    for (const [id, t] of this.memory.known) {
+      const live = sim.totems.find((x) => x.id === id);
+      ctx.globalAlpha = live && sim.canSeeTotem(me, live) ? 1 : 0.6;
       ctx.fillStyle = TOTEM_COLORS[t.kind];
       ctx.strokeStyle = '#000';
       ctx.lineWidth = k;
@@ -423,6 +501,7 @@ export class Hud {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
     for (const f of sim.growingFlowers()) {
@@ -456,11 +535,12 @@ export class Hud {
     const sim = this.sim;
     const me = this.me;
 
-    // Point from the edge to what matters off the map: a revival totem for a ghost, otherwise the nearest hunt.
-    const goalTotem = me.ghost ? this.nearestTotem('revive') : undefined;
-    const goalHunt = me.ghost ? undefined : (sim.nearestHunt(me.pos, (h) => !!h.game) ?? sim.nearestHunt(me.pos));
+    // Point from the edge to what matters off the map: the totem your Sixth sense leads to, otherwise the nearest hunt.
+    const sought = me.seek ? sim.seekTarget(me) : undefined;
+    const goalTotem = sought && sought.readyAt <= sim.time ? sought : undefined;
+    const goalHunt = goalTotem || me.ghost ? undefined : (sim.nearestHunt(me.pos, (h) => !!h.game) ?? sim.nearestHunt(me.pos));
     const goal = goalTotem ? goalTotem.pos : goalHunt?.arena.center;
-    const goalColor = goalTotem ? TOTEM_COLORS.revive : goalHunt?.game ? '#ff5fa2' : '#55cc55';
+    const goalColor = goalTotem ? TOTEM_COLORS[goalTotem.kind] : goalHunt?.game ? '#ff5fa2' : '#55cc55';
     const dx = goal ? wrapDelta(goal.x - cx) : 0;
     const dz = goal ? wrapDelta(goal.z - cz) : 0;
     const d = Math.hypot(dx, dz);

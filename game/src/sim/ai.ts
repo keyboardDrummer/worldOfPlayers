@@ -17,17 +17,20 @@ import {
   Sim,
   TOTEM_RANGE,
   Totem,
+  TotemKind,
+  TotemMemory,
   emptyInput,
   pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
-import { sightRange } from './skills';
+import { SENSE_COST, SeekKind, seekCost, sightRange } from './skills';
 
 /**
  * AI players.
  *
  * Bots play by the same rules as the human: they only know about flowers they
- * can see (Sight) or sense (Sixth sense), they move with the same speeds and
+ * can see (Sight) or sense (Sixth sense), only know the totems they found
+ * themselves (seen, or sensed with the finding spell), they move with the same speeds and
  * stamina, and they act only through the same PlayerInput a keyboard produces.
  * Their reactions with a shield are not perfect: each attack gets one roll.
  */
@@ -95,9 +98,14 @@ export class BotBrain {
   private goalTimer = 0;
   private retarget = true;
   private sprintUntil = 0;
+  /** Totems this bot found: seen, or reached with the finding spell. */
+  readonly totems = new TotemMemory();
   /** The revival totem a ghost is walking to. */
   reviveTarget: number | null = null;
-  private revivePos: Vec2 | null = null;
+  /** A finding spell to cast this tick. */
+  private castSeek: SeekKind | null = null;
+  /** Where a ghost that knows no revival totem roams meanwhile. */
+  private roam: Vec2 | null = null;
   /** How many others are at or headed for a place (set by the director). */
   crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
@@ -179,6 +187,10 @@ export class BotBrain {
     }
     // Anyone with a shield raises it against attacks, whatever else they are doing.
     if (p.item === 'shield') this.defend(input);
+    if (this.castSeek) {
+      input.seek = this.castSeek;
+      this.castSeek = null;
+    }
     p.input = input;
   }
 
@@ -194,6 +206,12 @@ export class BotBrain {
     if (this.goalTimer <= 0 || !this.goalValid()) {
       this.goalTimer = GOAL_MAX_HOLD;
       this.goal = this.chooseGoal(true);
+      const want = this.wantSeek();
+      if (want) {
+        // Choose again once the spell shows the way.
+        this.castSeek = want;
+        this.goalTimer = 0.3;
+      }
     }
     const g = this.goal;
     if (g?.kind === 'totem') return 'totem';
@@ -208,7 +226,7 @@ export class BotBrain {
   private goalValid(): boolean {
     const g = this.goal;
     if (!g) return false;
-    if (g.kind === 'totem') return g.totem.readyAt <= this.sim.time && !this.player.quest;
+    if (g.kind === 'totem') return !this.player.quest && this.totemPos(g.totem) !== undefined;
     if (g.kind === 'shoot') {
       if (!this.sim.ranges.includes(g.spot)) return false;
       const shoot = g.spot.game;
@@ -278,10 +296,12 @@ export class BotBrain {
     if (withTotems && !p.quest) {
       const armed = sim.players.some((q) => q !== p && !q.ghost && (q.item === 'sword' || q.item === 'bow'));
       for (const t of sim.totems) {
-        if (t.kind === 'revive' || t.readyAt > sim.time) continue;
+        if (t.kind === 'revive') continue;
+        const at = this.totemPos(t);
+        if (!at) continue;
         let k = pref[t.kind];
         if (t.kind === 'angel' && !armed) k *= 0.6; // nobody to disarm yet
-        let cost = (dist(p.pos, t.pos) + 5) / k;
+        let cost = (dist(p.pos, at) + 5) / k;
         // Only one player gets a totem's quest: others racing for it make it a long shot.
         cost *= 1 + this.crowd(`t${t.id}`, this);
         cost *= this.whim();
@@ -293,6 +313,39 @@ export class BotBrain {
       }
     }
     return best;
+  }
+
+  /**
+   * Where the bot believes a totem is: where its finding spell points, or where it
+   * last saw it. Undefined if it does not know (anymore).
+   */
+  private totemPos(t: Totem): Vec2 | undefined {
+    const sought = this.sim.seekTarget(this.player);
+    if (sought === t && t.readyAt <= this.sim.time) return t.pos;
+    return this.totems.known.get(t.id)?.pos;
+  }
+
+  private knowsTotem(kind: TotemKind) {
+    for (const k of this.totems.known.values()) if (k.kind === kind) return true;
+    return false;
+  }
+
+  /**
+   * Cast the finding spell when the bot knows no totem it would like: a fighter looks
+   * for a devil, a guardian for an angel (once someone is armed), a builder now and then
+   * for any. Not during a hunt: the Sixth sense is for flowers there.
+   */
+  private wantSeek(): SeekKind | null {
+    const sim = this.sim;
+    const p = this.player;
+    if (p.quest || p.item || p.seek || sim.isHunting(p)) return null;
+    const role = this.personality.role;
+    const armed = sim.players.some((q) => q !== p && !q.ghost && (q.item === 'sword' || q.item === 'bow'));
+    let want: SeekKind = role === 'fighter' ? 'devil' : role === 'guardian' && armed ? 'angel' : 'any';
+    if (want === 'any' ? this.knowsTotem('devil') || this.knowsTotem('angel') : this.knowsTotem(want)) return null;
+    if (role === 'builder' && this.rng.next() < 0.5) return null;
+    if (p.senseEnergy < seekCost(want)) want = 'any';
+    return p.senseEnergy >= seekCost(want) ? want : null;
   }
 
   private whim() {
@@ -485,34 +538,47 @@ export class BotBrain {
 
   private goToTotem(input: PlayerInput) {
     const t = (this.goal as { totem: Totem }).totem;
-    const d = dist(this.player.pos, t.pos);
-    this.moveTo(input, t.pos, d > 15 && this.player.stamina > 2);
+    const at = this.totemPos(t) ?? t.pos;
+    const d = dist(this.player.pos, at);
+    this.moveTo(input, at, d > 15 && this.player.stamina > 2);
     if (d < TOTEM_RANGE - 0.3) input.interact = true;
   }
 
   private revive(input: PlayerInput) {
     const sim = this.sim;
     const p = this.player;
-    // Pick one revival totem, the nearer the likelier, and keep going there until it moves away.
-    let t = this.reviveTarget !== null ? sim.totems.find((x) => x.id === this.reviveTarget) : undefined;
-    if (!t || !this.revivePos || dist(t.pos, this.revivePos) > 0.5) {
+    // Follow the Sixth sense if it shows the way. Otherwise pick a revival totem it knows of,
+    // the nearer the likelier, and keep going there until it is not there.
+    const sought = sim.seekTarget(p);
+    let t = sought ?? (this.reviveTarget !== null ? sim.totems.find((x) => x.id === this.reviveTarget) : undefined);
+    let at = t && this.totemPos(t);
+    if (!t || !at) {
       t = this.pickReviveTotem();
-      if (!t) return;
-      this.reviveTarget = t.id;
-      this.revivePos = { ...t.pos };
+      at = t && this.totemPos(t);
     }
-    const d = dist(p.pos, t.pos);
-    if (d > TOTEM_RANGE - 0.5) this.moveTo(input, t.pos, false);
+    this.reviveTarget = t && at ? t.id : null;
+    // Knows none, or only far away ones: sense the way (Q).
+    if (!p.seek && p.senseEnergy >= SENSE_COST.revive && (!at || dist(p.pos, at) > 40)) input.sense = true;
+    if (!t || !at) {
+      // Roam meanwhile.
+      if (!this.roam || dist(p.pos, this.roam) < 4) this.roam = sim.world.findLand(this.rng, p.pos, 30, 60);
+      this.moveTo(input, this.roam, false);
+      return;
+    }
+    this.roam = null;
+    const d = dist(p.pos, at);
+    if (d > TOTEM_RANGE - 0.5) this.moveTo(input, at, false);
     else input.interact = true;
   }
 
-  /** A random revival totem, weighted by 1 / distance² (and less if other ghosts already head there). */
+  /** A random revival totem it knows of, weighted by 1 / distance² (and less if other ghosts already head there). */
   private pickReviveTotem(): Totem | undefined {
     const sim = this.sim;
     const p = this.player;
-    const options = sim.totems.filter((t) => t.kind === 'revive');
+    const options = sim.totems.filter((t) => t.kind === 'revive' && this.totemPos(t));
+    if (options.length === 0) return undefined;
     const weights = options.map((t) => {
-      const d = Math.max(10, dist(p.pos, t.pos));
+      const d = Math.max(10, dist(p.pos, this.totemPos(t)!));
       return 1 / (d * d) / (1 + this.crowd(`r${t.id}`, this));
     });
     let r = this.rng.next() * weights.reduce((a, b) => a + b, 0);
@@ -670,6 +736,7 @@ export class BotBrain {
   private perceive() {
     const sim = this.sim;
     const p = this.player;
+    this.totems.update(sim, p);
     if (!this.spot?.game) {
       this.known.clear();
       return;
@@ -727,7 +794,7 @@ export class BotBrain {
       if (d <= PICK_RANGE - 0.1) input.interact = true;
       return;
     }
-    if (p.senseCooldown === 0 && this.sim.isHunting(p)) input.sense = true;
+    if (p.senseEnergy >= SENSE_COST.flower && this.sim.isHunting(p)) input.sense = true;
     this.explore(input);
   }
 

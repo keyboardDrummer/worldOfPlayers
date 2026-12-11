@@ -16,17 +16,24 @@ import {
   wrapDelta,
 } from './math';
 import {
+  SEEK_ARRIVE,
+  SENSE_COST,
   SENSE_REVEAL_SECONDS,
   STAMINA_REGEN,
+  SeekKind,
   Skills,
   WALK_SPEED,
   hiddenSightRange,
   pigeonSightRange,
-  senseCooldown,
+  seekCost,
+  seekDuration,
+  senseMax,
   senseRange,
+  senseRegen,
   sightRange,
   sprintSpeed,
   staminaMax,
+  totemSightRange,
 } from './skills';
 import { PLAYER_RADIUS } from './constants';
 import { Arena, World, insideArena } from './world';
@@ -157,8 +164,10 @@ export interface PlayerInput {
   sprint: boolean;
   /** Held: start a hunt at a marker, take a totem's quest, revive, or pick a flower. */
   interact: boolean;
-  /** Pressed this tick: use Sixth sense. */
+  /** Pressed this tick: use Sixth sense on the nearest flower (a ghost: on the way to a revival totem). */
   sense: boolean;
+  /** Pressed this tick: cast the totem finding spell for this kind of totem. */
+  seek?: SeekKind;
   /** Pressed this tick: attack with the weapon, or raise the shield. */
   use: boolean;
   /** Held down: keep the shield raised for as long as it is held. */
@@ -208,9 +217,12 @@ export interface Player {
   stamina: number;
   exhausted: boolean;
   sprinting: boolean;
-  senseCooldown: number;
+  /** The Sixth sense bar: uses cost some of it, and it refills over time. */
+  senseEnergy: number;
   /** Flower revealed by Sixth sense, until the given sim time. */
   sense: { flowerId: number | null; until: number } | null;
+  /** The totem finding spell: a compass to the nearest totem of a kind (null: none there right now), until the given time. */
+  seek: { kind: SeekKind; totemId: number | null; until: number } | null;
   pickTarget: number | null;
   pickProgress: number;
   prestige: number;
@@ -508,8 +520,9 @@ export class Sim {
       stamina: staminaMax(p.skills),
       exhausted: false,
       sprinting: false,
-      senseCooldown: 0,
+      senseEnergy: senseMax(p.skills),
       sense: null,
+      seek: null,
       pickTarget: null,
       pickProgress: 0,
       prestige: 0,
@@ -639,6 +652,17 @@ export class Sim {
     });
   }
 
+  /** Whether a player notices a totem: it is there and near enough. The same rule for humans and AI. */
+  canSeeTotem(p: Player, t: Totem): boolean {
+    return t.readyAt <= this.time && dist(p.pos, t.pos) <= totemSightRange(p.skills);
+  }
+
+  /** The totem a player's finding spell points to, if any. */
+  seekTarget(p: Player): Totem | undefined {
+    const id = p.seek?.totemId;
+    return id === null || id === undefined ? undefined : this.totems.find((t) => t.id === id);
+  }
+
   /** What a player can perceive: the same rule for humans (rendering) and AI (decisions). */
   canSee(p: Player, f: Flower): boolean {
     if (f.state !== 'growing' || p.ghost) return false;
@@ -685,6 +709,7 @@ export class Sim {
     this.returnCatapults();
     for (const p of this.players) {
       p.input.sense = false;
+      p.input.seek = undefined;
       p.input.use = false;
     }
   }
@@ -692,8 +717,9 @@ export class Sim {
   // ---- players -------------------------------------------------------------
 
   private stepPlayer(p: Player, dt: number) {
-    p.senseCooldown = Math.max(0, p.senseCooldown - dt);
+    p.senseEnergy = Math.min(senseMax(p.skills), p.senseEnergy + senseRegen(p.skills) * dt);
     if (p.sense && p.sense.until <= this.time) p.sense = null;
+    this.stepSeek(p);
 
     const input = p.input;
 
@@ -701,7 +727,9 @@ export class Sim {
     this.stepAction(p, input);
 
     if (input.face !== undefined && !p.action) p.facing = input.face;
-    if (input.sense && !p.ghost) this.useSense(p);
+    // A ghost has only one thing to sense: the way back to life.
+    if (input.sense) p.ghost ? this.castSeek(p, 'revive') : this.useSense(p);
+    else if (input.seek) this.castSeek(p, input.seek);
     if (input.use) this.use(p, input);
 
     // Interact: revive or take a quest at a totem, start a hunt or a shoot, borrow a catapult, otherwise pick.
@@ -763,8 +791,8 @@ export class Sim {
   }
 
   private useSense(p: Player) {
-    if (p.senseCooldown > 0) return;
-    p.senseCooldown = senseCooldown(p.skills);
+    if (p.senseEnergy < SENSE_COST.flower) return;
+    p.senseEnergy -= SENSE_COST.flower;
     const range = senseRange(p.skills);
     let best: Flower | null = null;
     let bestD = Infinity;
@@ -776,6 +804,48 @@ export class Sim {
       }
     }
     p.sense = { flowerId: best ? best.id : null, until: this.time + SENSE_REVEAL_SECONDS };
+  }
+
+  /** Which totems a finding spell for this kind leads to. Ghosts only look for revival totems. */
+  private seekMatches(kind: SeekKind, t: Totem) {
+    return kind === 'any' ? t.kind !== 'revive' : t.kind === kind;
+  }
+
+  /** The totem finding spell: costs Sixth sense, then a compass points to the nearest totem of that kind for a while. */
+  private castSeek(p: Player, kind: SeekKind) {
+    if (p.ghost) kind = 'revive';
+    else if (kind === 'revive') return; // nothing to come back from
+    const cost = seekCost(kind);
+    if (p.senseEnergy < cost) return;
+    p.senseEnergy -= cost;
+    p.seek = { kind, totemId: null, until: this.time + seekDuration(p.skills) };
+    this.stepSeek(p);
+  }
+
+  /** Keep the compass on the nearest totem of its kind (another may have been taken meanwhile); end it on arrival. */
+  private stepSeek(p: Player) {
+    const s = p.seek;
+    if (!s) return;
+    if (s.until <= this.time || (s.kind === 'revive') !== p.ghost) {
+      p.seek = null;
+      return;
+    }
+    const cur = this.seekTarget(p);
+    if (cur && cur.readyAt <= this.time) {
+      if (dist(p.pos, cur.pos) <= SEEK_ARRIVE) p.seek = null;
+      return;
+    }
+    let best: Totem | null = null;
+    let bestD = Infinity;
+    for (const t of this.totems) {
+      if (t.readyAt > this.time || !this.seekMatches(s.kind, t)) continue;
+      const d = dist(p.pos, t.pos);
+      if (d < bestD) {
+        best = t;
+        bestD = d;
+      }
+    }
+    s.totemId = best ? best.id : null;
   }
 
   private pick(p: Player, dt: number) {
@@ -866,6 +936,7 @@ export class Sim {
   // ---- totems and quests ----------------------------------------------------
 
   private useTotem(p: Player, t: Totem) {
+    p.seek = null;
     if (t.kind === 'revive') {
       p.ghost = false;
       p.pos = wrap(add(t.pos, scale(fromHeading(p.facing), -1.2)));
@@ -1096,6 +1167,7 @@ export class Sim {
     q.pickTarget = null;
     q.pickProgress = 0;
     q.sense = null;
+    q.seek = null;
     q.sprinting = false;
     q.stats.deaths++;
     let bonus = '';
@@ -1554,3 +1626,33 @@ export class Sim {
   }
 }
 
+
+/**
+ * The totems someone has found: seen with their own eyes or reached with the finding
+ * spell. A remembered totem is forgotten when you come back and it is no longer there.
+ * The map (for humans) and the bots' choices both use this, so nobody knows more than
+ * they found.
+ */
+export class TotemMemory {
+  readonly known = new Map<number, { kind: TotemKind; pos: Vec2 }>();
+
+  /** Looks around; returns the totems found just now. */
+  update(sim: Sim, p: Player): Totem[] {
+    const found: Totem[] = [];
+    for (const t of sim.totems) {
+      if (!sim.canSeeTotem(p, t)) continue;
+      const k = this.known.get(t.id);
+      if (!k || dist(k.pos, t.pos) > 0.5) {
+        found.push(t);
+        this.known.set(t.id, { kind: t.kind, pos: { ...t.pos } });
+      }
+    }
+    const look = totemSightRange(p.skills) * 0.8;
+    for (const [id, k] of this.known) {
+      if (dist(p.pos, k.pos) > look) continue;
+      const t = sim.totems.find((x) => x.id === id);
+      if (!t || t.readyAt > sim.time || dist(t.pos, k.pos) > 0.5) this.known.delete(id);
+    }
+    return found;
+  }
+}

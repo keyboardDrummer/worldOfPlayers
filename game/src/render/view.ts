@@ -75,7 +75,6 @@ interface HuntMarker {
 interface TotemView {
   group: THREE.Group;
   spin: THREE.Group;
-  beacon: THREE.Mesh;
   kind: TotemKind;
 }
 
@@ -94,6 +93,7 @@ const TOTEM_LOOK: Record<TotemKind, { stone: number; glow: number; label: string
 
 const GHOST_MAT = new THREE.MeshBasicMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.38, depthWrite: false });
 const PARTICLE_GEO = new THREE.BoxGeometry(0.09, 0.09, 0.02);
+const FOUND_RING_GEO = new THREE.RingGeometry(0.85, 1, 48);
 const SLASH_GEO = {
   // A curved ribbon around the player, flat for slashes and upright for the overhead.
   flat: new THREE.RingGeometry(0.7, 2.1, 24, 1, -Math.PI / 2 - 1.1, 2.2),
@@ -276,6 +276,7 @@ export class WorldView {
   /** The crosshair, shown while holding a bow or a catapult. */
   private crosshair: HTMLDivElement;
   private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
+  private rings: { mesh: THREE.Mesh; life: number; max: number }[] = [];
   private seenEventSeq = 0;
   private senseBeam!: THREE.Mesh;
   private sparkleTexture = makeSparkleTexture();
@@ -673,7 +674,7 @@ export class WorldView {
     this.scene.add(m.boundary);
   }
 
-  /** Devil, angel and revival totems: carved pillars with a light beam while they are there. */
+  /** Devil, angel and revival totems: carved pillars. No light beam: they are there to be found. */
   private totemView(t: Totem): TotemView {
     let tv = this.totemViews.get(t.id);
     if (tv) return tv;
@@ -738,11 +739,9 @@ export class WorldView {
       spin.add(orb);
     }
     group.add(spin);
-    const beacon = makeBeacon(look.glow, 0.45);
-    group.add(beacon);
-    // No label: the shape, colour and light beam tell the totems apart.
+    // No label: the shape and colour tell the totems apart.
     this.scene.add(group);
-    tv = { group, spin, beacon, kind: t.kind };
+    tv = { group, spin, kind: t.kind };
     this.totemViews.set(t.id, tv);
     return tv;
   }
@@ -1161,10 +1160,6 @@ export class WorldView {
       tv.group.position.set(tp.x, w.terrainAt(t.pos.x, t.pos.z), tp.z);
       tv.spin.rotation.y = time * 1.5;
       tv.spin.position.y = 2.35 + Math.sin(time * 2 + t.id) * 0.1;
-      const dt2 = dist(me.pos, t.pos);
-      // Ghosts look for revival totems; the living for quests.
-      const relevant = me.ghost ? t.kind === 'revive' : t.kind !== 'revive';
-      (tv.beacon.material as THREE.MeshBasicMaterial).opacity = relevant ? Math.min(0.3, Math.max(0, (dt2 - 10) / 60)) : 0.04;
     }
     for (const [id, tv] of this.totemViews) {
       if (liveTotems.has(id)) continue;
@@ -1200,6 +1195,20 @@ export class WorldView {
       q.mesh.rotation.x += dt * 5;
       q.mesh.rotation.y += dt * 3;
       (q.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, q.life / (q.max * 0.5));
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        (r.mesh.material as THREE.Material).dispose();
+        this.rings.splice(i, 1);
+        continue;
+      }
+      const k = 1 - r.life / r.max;
+      r.mesh.scale.setScalar(0.8 + k * 7);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
     }
 
     // Arrows in flight.
@@ -1431,10 +1440,29 @@ export class WorldView {
     }
   }
 
-  private burst(at: { x: number; z: number }, y: number, colors: number[], n: number, speed: number, gravity: number) {
+  /** You found a totem: a fountain of sparkles in its colours. */
+  celebrateTotem(t: Totem) {
+    const y = this.sim.world.terrainAt(t.pos.x, t.pos.z);
+    const glow = TOTEM_LOOK[t.kind].glow;
+    this.burst(t.pos, y + 2.6, [glow, 0xffffff, 0xfff2b0], 70, 5, 2.5, 1.8);
+    this.burst(t.pos, y + 1.2, [glow, 0xffffff], 30, 2.5, -0.8, 1.4);
+    // A ring of light that spreads out over the ground and fades.
+    const ring = new THREE.Mesh(
+      FOUND_RING_GEO,
+      new THREE.MeshBasicMaterial({ color: glow, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }),
+    );
+    const p = this.near(t.pos);
+    ring.position.set(p.x, y + 0.3, p.z);
+    ring.rotation.x = -Math.PI / 2;
+    this.scene.add(ring);
+    this.rings.push({ mesh: ring, life: 1.6, max: 1.6 });
+  }
+
+  private burst(at: { x: number; z: number }, y: number, colors: number[], n: number, speed: number, gravity: number, size = 1) {
     for (let i = 0; i < n; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length], transparent: true, depthWrite: false });
       const mesh = new THREE.Mesh(PARTICLE_GEO, mat);
+      mesh.scale.setScalar(size);
       const p = this.near(at);
       mesh.position.set(p.x, y, p.z);
       const a = Math.random() * Math.PI * 2;

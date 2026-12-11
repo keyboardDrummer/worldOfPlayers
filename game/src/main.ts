@@ -142,7 +142,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     run(sim, me, (input, step) => {
       const i = withAim(sim, me, input.view, input.read(step));
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
+      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use, seek: i.seek ?? pending.seek } : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);
@@ -208,6 +208,11 @@ function run(
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);
+  hud.onSeek = (kind) => input.queueSeek(kind);
+  hud.onFound = (t) => {
+    music.play('found');
+    view.celebrateTotem(t);
+  };
 
   let paused = false;
   window.addEventListener('keydown', (e) => {
@@ -227,6 +232,7 @@ function run(
   const close = (at: { x: number; z: number } | undefined, r: number) =>
     !!at && dist(at, me.pos) < r;
   let lastSenseUntil = -1;
+  let lastSeekUntil = -1;
   const sounds = () => {
     for (const e of sim.events) {
       if (e.seq <= heardSeq) continue;
@@ -255,6 +261,8 @@ function run(
     }
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
+    if (me.seek && me.seek.until !== lastSeekUntil) music.play('seek');
+    lastSeekUntil = me.seek ? me.seek.until : -1;
     const g = sim.huntOf(me)?.game ?? sim.rangeOf(me)?.game;
     music.mood = me.quest
       ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
