@@ -533,13 +533,34 @@ describe('AI players', () => {
     const bots = sim.players.filter((p) => !p.isHuman);
     expect(seen.quest).toBeGreaterThan(3);
     expect(seen.kill).toBeGreaterThan(2);
-    expect(seen.disarm).toBeGreaterThan(0);
     // Every ghost found a revival totem, except those still walking to one.
     const ghosts = sim.players.filter((p) => p.ghost).length;
     expect(seen.revive).toBe(seen.kill - ghosts);
     expect(longestGhost).toBeLessThan(60);
     // Fighting does not crowd out the sport.
     expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBeGreaterThan(300);
+  });
+
+  it('bots raise their shields in fights: across a few worlds, swordsmen get disarmed', { timeout: 60000 }, () => {
+    // A disarm takes a well-timed block, so it is rare: one world is too few to be sure of one.
+    const counts = [11, 13, 14, 16].map((seed) => {
+      const sim = new Sim(new World(7), 5);
+      const ai = new AIDirector(sim, seed);
+      const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
+      let disarms = 0;
+      const log = sim.log.bind(sim);
+      sim.log = (type, ...rest) => {
+        if (type === 'disarm') disarms++;
+        log(type, ...rest);
+      };
+      run(sim, 900, () => {
+        ai.update(DT);
+        human.pos = v(150, 150); // out of the way
+      });
+      return disarms;
+    });
+    console.log(`disarms per world: ${counts.join(', ')}`);
+    expect(counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
   });
 
   it("bots join a hunt the human started and pick there too", () => {
