@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World of Players: Flower hunt and pigeon shoot</title>
-    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You roam a low-poly landscape of hills, streams, bridges and boulders, start one of several flower hunts at its marker stone and search for flowers hidden in the grass and bushes against a 90-second timer while cute AI players race you for them. Devil totems hand out a sword or bow and a quest to hunt players, angel totems a shield to block and disarm them, and the fallen walk as ghosts to revival totems. Generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
+    <meta name="claude:search" content="A playable 3D browser prototype of the Flower hunt sport game. You roam a low-poly landscape of hills, streams, bridges and boulders, start one of several flower hunts at its flower basket totem and search for flowers hidden in the grass and bushes against a 90-second timer while cute AI players race you for them. Devil totems hand out a sword or bow and a quest to hunt players, angel totems a shield to block and disarm them, and the fallen walk as ghosts to revival totems. Generated music. Third-person view with a Prestige leaderboard, minimap and skill points for Sight, Sixth sense and Running." />
   </head>
   <body>
     <div id="app"></div>
@@ -13,7 +13,7 @@
       <div class="card">
         <h1 id="menu-title">Flower hunt</h1>
         <p class="lead">
-          Follow a green light beam to one of the flower hunt spots, press E at the marker stone in its middle, then pick
+          Follow a green light beam to one of the flower hunt spots, press E at the basket of flowers in its middle, then pick
           as many hidden flowers as you can in 90 seconds. Or follow a blue beam to a <b>pigeon shoot</b>: borrow a catapult
           and hit the pigeons sitting in the trees, without scaring them off. After every game that spot moves somewhere else. Beware of
           the red <b>devil totems</b>: they give a sword or a bow and a quest to hunt players. The golden <b>angel totems</b>
@@ -60,7 +60,7 @@
       <div id="help">
         <h3>How to play</h3>
         <ul>
-          <li>There are several flower hunt spots. Follow a green <b>light beam</b> and press <kbd>E</kbd> at the marker stone in the middle. It is free for all: there are no teams.</li>
+          <li>There are several flower hunt spots. Follow a green <b>light beam</b> and press <kbd>E</kbd> at the <b>flower totem</b> (a basket of flowers) in the middle. It is free for all: there are no teams.</li>
           <li>Anyone can join a running hunt (pink beam). Starting a hunt gives no special role.</li>
           <li>After a hunt ends, that spot moves somewhere else. Streams can only be crossed at bridges, and hills slow you down.</li>
           <li><b>Sight</b>: you only see flowers within range. Flowers hidden in bushes show as a sparkle only when you are close.</li>
@@ -68,7 +68,7 @@
           <li><b>Running</b> (<kbd>Shift</kbd>): sprint, but sprinting over a flower in the open tramples it, yours included.</li>
           <li>Hold <kbd>E</kbd> near a flower to pick it.</li>
           <li>Everyone earns 10 Prestige per flower they pick.</li>
-          <li><b>Pigeon shoot</b> (blue beam, orange while it runs): press <kbd>E</kbd> at its marker stone to start a 75-second shoot, or to borrow a catapult for one that runs. Pigeons sit in the trees; look up (move the mouse up, or <kbd>R</kbd>/<kbd>V</kbd>) and shoot with <kbd>F</kbd> or click. The crosshair shows your aim, and a shot aimed close to a pigeon goes to its height. 10 Prestige for a pigeon in a tree, 20 for one in flight. Sprinting nearby, walking right under a tree or a near miss makes them fly to another tree, and some leave for good. <b>Sight</b> sets how far away you spot one among the leaves. Catapult stones never hurt players.</li>
+          <li><b>Pigeon shoot</b> (blue beam, orange while it runs): press <kbd>E</kbd> at its <b>pigeon totem</b> (a big pigeon on a perch) to start a 75-second shoot, or to borrow a catapult for one that runs. Pigeons sit in the trees; look up (move the mouse up, or <kbd>R</kbd>/<kbd>V</kbd>) and shoot with <kbd>F</kbd> or click. The crosshair shows your aim, and a shot aimed close to a pigeon goes to its height. 10 Prestige for a pigeon in a tree, 20 for one in flight. Sprinting nearby, walking right under a tree or a near miss makes them fly to another tree, and some leave for good. <b>Sight</b> sets how far away you spot one among the leaves. Catapult stones never hurt players.</li>
           <li>A hunt lasts 90 seconds, ends when all flowers are gone, and stops if nobody has been in the hunt area for 15 seconds.</li>
           <li><b>Devil totem</b> (red): press <kbd>E</kbd> for a sword or a bow and 60 seconds to hunt players, 40 Prestige per kill. <kbd>F</kbd> or click attacks where you look. A sword is raised before it strikes; press again right after a strike to chain a backhand and an overhead finisher. A bow takes a second to draw, and its arrow arcs down at whoever is closest to your aim.</li>
           <li><b>Angel totem</b> (gold): press <kbd>E</kbd> for a shield, extra speed and 60 seconds to disarm the armed, 60 Prestige each. <kbd>F</kbd> or click raises it for a moment: block a swing as it comes down (too early and you are hit), stop arrows, or raise it right into someone armed.</li>
