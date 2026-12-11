@@ -158,7 +158,8 @@ function duel(seed = 4) {
   for (let i = 0; i < 50; i++) {
     const h = world.groundAt(spot);
     const level = [3, 6, 9, 12, 15].every((d) => Math.abs(world.groundAt(v(spot.x, spot.z + d)) - h) < 0.6);
-    if (level) break;
+    const open = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].every((d) => world.obstaclesNear(v(spot.x, spot.z + d), 1).length === 0);
+    if (level && open) break;
     spot = sim.findTotemSpot(world.spawnPoint);
   }
   const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: spot });
@@ -213,6 +214,38 @@ describe('totems, quests and combat', () => {
     expect(a.quest?.count).toBe(1);
     // Ghosts cannot pick flowers or be hit again.
     expect(sim.canBeHit(b)).toBe(false);
+  });
+
+  it('an angel can hold the shield up, walking at normal speed behind it', () => {
+    const { sim, a, b } = duel();
+    giveQuest(sim, a, 'devil', 'sword');
+    giveQuest(sim, b, 'angel', 'shield');
+    b.input = { ...emptyInput(), use: true, hold: true, aim: Math.PI };
+    run(sim, 2);
+    expect(sim.isBlocking(b)).toBe(true);
+    // Still up long after a tap would have dropped it: a swing now is blocked.
+    a.input = { ...emptyInput(), use: true, aim: 0 };
+    run(sim, SWORD_WINDUP + 0.05);
+    expect(b.ghost).toBe(false);
+    expect(a.item).toBeNull();
+    // Letting go lowers it.
+    b.input = { ...emptyInput(), aim: Math.PI };
+    run(sim, 0.2);
+    expect(sim.isBlocking(b)).toBe(false);
+
+    // Walking behind the shield is slower than an angel's usual pace.
+    const pace = (hold: boolean) => {
+      const d = duel();
+      giveQuest(d.sim, d.b, 'angel', 'shield');
+      d.b.input = { ...emptyInput(), move: v(1, 0), use: hold, hold, aim: Math.PI };
+      const start = { ...d.b.pos };
+      run(d.sim, 1);
+      return dist(start, d.b.pos);
+    };
+    const held = pace(true);
+    const free = pace(false);
+    expect(held).toBeLessThan(free * 0.9);
+    expect(held).toBeGreaterThan(free * 0.6);
   });
 
   it('a well-timed shield block disarms the swordsman; one raised too early gets you killed', () => {
@@ -358,6 +391,75 @@ describe('landscape', () => {
       }
       prev = p;
     }
+  });
+});
+
+describe('the map wraps around', () => {
+  const H = world.halfSize;
+  /** A row (z) where the land at the east and west edges is dry, open and fairly flat. */
+  function seamRow() {
+    for (let z = -H + 5; z < H - 5; z += 1) {
+      const pts = [-H + 0.5, -H + 3, -H + 8, H - 0.5, H - 3, H - 8].map((x) => v(x, z));
+      if (pts.some((p) => world.blocked(p) || world.obstaclesNear(p, 1.5).length > 0)) continue;
+      const hs = pts.map((p) => world.groundAt(p));
+      if (Math.max(...hs) - Math.min(...hs) < 1) return z;
+    }
+    throw new Error('no open land at the seam');
+  }
+
+  it('has no seam in the landscape', () => {
+    for (let k = -H; k < H; k += 7.3) {
+      expect(Math.abs(world.terrainAt(H - 0.001, k) - world.terrainAt(-H, k))).toBeLessThan(0.05);
+      expect(Math.abs(world.terrainAt(k, H - 0.001) - world.terrainAt(k, -H))).toBeLessThan(0.05);
+      expect(world.isWater(v(H - 0.001, k))).toBe(world.isWater(v(-H, k)));
+    }
+    // Distances and directions take the short way across the edge.
+    expect(dist(v(H - 1, 0), v(-H + 1, 0))).toBeCloseTo(2);
+  });
+
+  it('walking off the east edge brings you back in from the west', () => {
+    const sim = new Sim(world, 3);
+    const z = seamRow();
+    const p = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: v(H - 2, z) });
+    p.input = { ...emptyInput(), move: v(1, 0) };
+    run(sim, 1.5);
+    expect(p.pos.x).toBeLessThan(-H + 6);
+    expect(p.pos.x).toBeGreaterThanOrEqual(-H);
+  });
+
+  it('a sword reaches someone just across the edge, and an arrow flies over it', () => {
+    const z = seamRow();
+    const sim = new Sim(world, 4);
+    const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: v(H - 0.9, z) });
+    const b = sim.addPlayer({ name: 'B', color: 0, skills: build, pos: v(-H + 0.9, z) });
+    a.facing = Math.PI / 2; // east, toward B on the far side of the edge
+    giveQuest(sim, a, 'devil', 'sword');
+    a.input = { ...emptyInput(), use: true, aim: Math.PI / 2 };
+    sim.step(DT);
+    run(sim, SWORD_WINDUP + 0.05);
+    expect(b.ghost).toBe(true);
+
+    const s2 = new Sim(world, 4);
+    const archer = s2.addPlayer({ name: 'A', color: 0, skills: build, pos: v(H - 6, z) });
+    const target = s2.addPlayer({ name: 'B', color: 0, skills: build, pos: v(-H + 4, z) });
+    giveQuest(s2, archer, 'devil', 'bow');
+    archer.input = { ...emptyInput(), use: true, aim: Math.PI / 2, aimDist: 10 };
+    run(s2, BOW_DRAW + 0.05 + 10 / ARROW_SPEED + 0.3);
+    expect(target.ghost).toBe(true);
+  });
+
+  it('bots find their way across the edge', () => {
+    const z = seamRow();
+    const nav = new NavGrid(world);
+    const path = nav.findPath(v(H - 8, z), v(-H + 8, z));
+    expect(path).not.toBeNull();
+    let len = 0;
+    let prev = v(H - 8, z);
+    for (const p of path!) {
+      len += dist(prev, p);
+      prev = p;
+    }
+    expect(len).toBeLessThan(40); // the short way, not 300 m back across the map
   });
 });
 

@@ -1,10 +1,11 @@
-import { Vec2, dist, v } from './math';
+import { Vec2, dist, v, wrapDelta } from './math';
 import { PLAYER_RADIUS } from './constants';
 import { World } from './world';
 
 /**
  * Grid path finding for AI players, so they can cross the landscape: around
- * boulders and trees, over bridges, and never into a stream.
+ * boulders and trees, over bridges, and never into a stream. The grid wraps
+ * around with the map, so a path can cross the edge.
  */
 export class NavGrid {
   readonly cell = 1;
@@ -20,7 +21,7 @@ export class NavGrid {
 
   constructor(world: World) {
     this.half = world.halfSize;
-    this.n = this.half * 2 + 1;
+    this.n = this.half * 2;
     const N = this.n * this.n;
     this.blocked = new Uint8Array(N);
     this.cost = new Float32Array(N);
@@ -53,10 +54,10 @@ export class NavGrid {
   }
 
   private index(x: number, z: number) {
-    const i = Math.round(x) + this.half;
-    const j = Math.round(z) + this.half;
-    if (i < 0 || j < 0 || i >= this.n || j >= this.n) return -1;
-    return j * this.n + i;
+    const n = this.n;
+    const i = (((Math.round(x) + this.half) % n) + n) % n;
+    const j = (((Math.round(z) + this.half) % n) + n) % n;
+    return j * n + i;
   }
 
   isBlocked(p: Vec2) {
@@ -68,9 +69,11 @@ export class NavGrid {
   clearLine(a: Vec2, b: Vec2) {
     const d = dist(a, b);
     const steps = Math.ceil(d / 0.5);
+    const dx = wrapDelta(b.x - a.x);
+    const dz = wrapDelta(b.z - a.z);
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      if (this.isBlocked(v(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t))) return false;
+      if (this.isBlocked(v(a.x + dx * t, a.z + dz * t))) return false;
     }
     return true;
   }
@@ -100,8 +103,8 @@ export class NavGrid {
     const gx = goal % n;
     const gz = Math.floor(goal / n);
     const h = (idx: number) => {
-      const dx = Math.abs((idx % n) - gx);
-      const dz = Math.abs(Math.floor(idx / n) - gz);
+      const dx = Math.abs(wrapDelta((idx % n) - gx));
+      const dz = Math.abs(wrapDelta(Math.floor(idx / n) - gz));
       return Math.max(dx, dz) + 0.414 * Math.min(dx, dz);
     };
     this.stamp++;
@@ -127,9 +130,8 @@ export class NavGrid {
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dz) continue;
-          const x = cx + dx;
-          const z = cz + dz;
-          if (x < 0 || z < 0 || x >= n || z >= n) continue;
+          const x = (cx + dx + n) % n;
+          const z = (cz + dz + n) % n;
           const nb = z * n + x;
           if (this.blocked[nb]) continue;
           // No cutting corners past blocked cells.

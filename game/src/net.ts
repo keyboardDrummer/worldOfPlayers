@@ -1,5 +1,5 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
-import { Vec2, clampLen, dist, v } from './sim/math';
+import { Vec2, clampLen, dist, v, wrap, wrapDelta } from './sim/math';
 import {
   ARROW_GRAVITY,
   ARROW_SPEED,
@@ -200,6 +200,7 @@ export class Host {
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
+        hold: !!i?.hold,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
         ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
@@ -342,7 +343,7 @@ export class Guest {
     sim.time += dt;
     // Arrows fly on between snapshots.
     for (const a of sim.arrows) {
-      a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);
+      a.pos = wrap(v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt));
       a.y += a.vy * dt;
       a.vy -= ARROW_GRAVITY * dt;
     }
@@ -352,7 +353,8 @@ export class Guest {
       if (dist(p.pos, t) > 6) p.pos = { ...t };
       else {
         const k = Math.min(1, dt * 15);
-        p.pos = v(p.pos.x + (t.x - p.pos.x) * k, p.pos.z + (t.z - p.pos.z) * k);
+        // The short way, also across the edge of the wrap-around map.
+        p.pos = wrap(v(p.pos.x + wrapDelta(t.x - p.pos.x) * k, p.pos.z + wrapDelta(t.z - p.pos.z) * k));
       }
     }
   }
