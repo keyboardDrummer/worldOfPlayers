@@ -218,8 +218,8 @@ function run(
   view.cameraYaw = heading(sub(firstHunt, me.pos));
   const input = new HumanInput(view);
   input.enabled = true;
-  const hud = new Hud(sim, me, view);
   const shop = new ShopPanel(sim, me, input);
+  const hud = new Hud(sim, me, view, () => shop.isOpen);
 
   let paused = false;
   window.addEventListener('keydown', (e) => {
