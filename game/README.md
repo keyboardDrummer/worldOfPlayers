@@ -1,9 +1,14 @@
-# Flower hunt prototype
+# Flower hunt and Pigeon shoot prototype
 
-A playable 3D prototype of the first sport game in the [design doc](../docs/game-design.md#sport-games):
-**Flower hunt**. Flowers are hidden in a hunt area; claim it and pick as many as you can before the timer
-runs out, while other players walk in and interfere. After every hunt the next hunt area appears somewhere else
-in a generated landscape of hills, streams, bridges, boulders and woods.
+A playable 3D prototype of the first two sport games in the [design doc](../docs/game-design.md#sport-games):
+
+- **Flower hunt**. Flowers are hidden in a hunt area; claim it and pick as many as you can before the timer
+  runs out, while other players walk in and interfere.
+- **Pigeon shoot**. Pigeons sit in the trees of a large wooded area; borrow a catapult and hit as many as you
+  can before the timer runs out, without scaring them all off.
+
+After every game its area appears somewhere else in a generated landscape of hills, streams, bridges, boulders
+and woods.
 
 Built with [three.js](https://threejs.org/), TypeScript and Vite. It runs in the browser; there is no server.
 
@@ -46,8 +51,9 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| E (hold) | Start a hunt at the marker stone; serve at a keep-up post; take a totem's quest; revive as a ghost; pick a flower |
-| F or click | Attack (sword or bow) or raise the shield, toward where the camera looks |
+| E (hold) | Start a hunt or shoot at the marker stone, or borrow a catapult there; serve at a keep-up post; take a totem's quest; revive as a ghost; pick a flower |
+| F or click | Attack (sword or bow), sling a stone (catapult) or raise the shield, toward where the camera looks; hold to keep the shield up |
+| Mouse up, or R / V | Look up (and down). Past level the camera stops sinking and tilts up, so you can aim up into the trees |
 | Q | Sixth sense: a light beam marks the nearest flower |
 | M | Music on or off |
 | H / P | Help / pause (pause only works when playing alone) |
@@ -56,8 +62,9 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| One game per arena | There are three hunt spots on the map, each with its own game. The marker stone's flag, a ring on the ground and a light beam show where they are: green when free, pink while a hunt runs |
+| One game per arena | There are twelve hunt spots on the map, each with its own game. The marker stone's flag, a ring on the ground and a light beam show where they are: green when free, pink while a hunt runs |
 | Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the marker stone is in the middle. After its hunt a spot moves 55 to 120 m away, keeping its distance from the other spots |
+| No edge of the world | The map wraps around: walk off the east edge and you come back in from the west, and the same for north and south. Hills, streams and groves continue seamlessly across, and distances, fights, arrows, bot paths and both maps all take the short way around |
 | Claiming an arena | Press E at the marker. It is free for all: there are no teams |
 | Claimed until it ends or times out | A hunt lasts 90 s, ends early when no flowers are left, and stops when nobody has been in the hunt area for 15 s. The player who started it has no special role after that |
 | Arenas stay open | Anyone can walk in during a hunt and pick flowers. Sprinting over a flower in the open tramples it |
@@ -65,12 +72,25 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | No killing in sports | Flower hunts have no contact between players. Fighting happens through the quest totems instead |
 | Main skills: Sight, Sixth sense: quests, Running | 12 skill points to spend before playing. Sight sets how far you see flowers (and bush-hidden ones), Sixth sense the range and recharge of the flower sense, Running sprint speed and stamina |
 | Prestige visible on every player | Shown on name tags and the leaderboard |
-| Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of three revival totems; each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+| Death and the ghost walk | Anyone hit by a sword or an arrow becomes a ghost where they fell. Ghosts drift through the living, cannot pick or fight, and walk to one of the revival totems (five, more with big crowds); each one moves elsewhere after use. A revived player cannot be hit for 3 s |
+
+## Pigeon shoot
+
+| Rule | In the prototype |
+| --- | --- |
+| Arenas | There are three shoot spots on the map (blue light beam and flag; orange while a shoot runs). They are much larger than flower hunt areas (34 to 42 m across the middle, against 20 to 26), because you shoot from a distance, and are picked where there are enough trees. After its shoot a spot moves to another patch of trees. Shoot areas may overlap the edge of a flower hunt area, but their markers stay apart |
+| Starting and joining | Press E at the marker stone to start a 75 s shoot. Anyone without gear presses E there to borrow a catapult for a running shoot. The catapult goes back when you walk out of the area or the shoot ends |
+| Pigeons | 18 pigeons sit on top of the tree crowns, up to two per tree. Sprinting within 10 m, walking within 3.5 m, a stone or arrow passing close, or a hit on a neighbour makes them fly up: usually to another tree in the area, but 30% leave for good |
+| Catapult | Quick to draw (0.45 s, a shot a second). The stone flies in an arc and is at the height you aim for when it gets there. Stones are harmless to players: the sport stays a sport, and the bow stays a devil's weapon. A devil's bow can shoot pigeons too |
+| Aiming | The heading is yours; look up to tilt the shot (a crosshair shows where it goes). When a pigeon is close to your line of aim, the shot goes to its height (where a flying one will be by then) |
+| Rewards | 10 Prestige for a pigeon in a tree, 20 for one in flight, to whoever hits it |
+| Main skills: Ranged attack, Sneaking, Sight | **Sight** sets how far away you can make out a pigeon among the leaves (14 m plus 3 m per rank; one in flight is always easy to see). There are no Ranged attack or Sneaking skills yet: aiming is up to you, and sneaking means walking slowly instead of sprinting |
+| Interference | Sprint through the trees to scare the pigeons off, or shoot them first |
 
 ## Keep-up
 
 A second sport game, next to the flower hunts. Three keep-up fields stand on open grass, each marked by a post
-with a beach ball on top: blue when free, orange during a rally, grey for a moment after a drop.
+with a beach ball on top: violet when free, magenta during a rally, grey for a moment after a drop.
 
 | Rule | In the prototype |
 | --- | --- |
@@ -94,8 +114,8 @@ keep-up section at the top of `src/sim/sim.ts`.
 
 | Totem | What it does |
 | --- | --- |
-| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 20 Prestige per kill. The sword combo is a slash from the right (raised for 0.4 s: the telegraph), a quicker backhand from the left, then an overhead finisher with more reach; each strike lunges forward. The bow takes 1 s to draw, and its arrow flies in an arc under gravity, lobbed to come down at the distance of whoever is closest to your aim. Arrows can sail over heads and stop at trees, boulders and the ground |
-| Angel (gold) | Press E for a shield, 30% more speed and a 60 s quest to disarm the armed: 50 Prestige each, with a celebration. Raising the shield covers your front for 0.3 s (then 0.9 s before you can raise it again). A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
+| Devil (red) | Press E for a sword or a bow (at random) and a 60 s quest to kill players: 40 Prestige per kill. The sword combo is a slash from the right (raised for 0.4 s: the telegraph), a quicker backhand from the left, then an overhead finisher with more reach; each strike lunges forward. The bow takes 1 s to draw, and its arrow flies in an arc under gravity, lobbed to come down at the distance of whoever is closest to your aim. Arrows can sail over heads and stop at trees, boulders and the ground |
+| Angel (gold) | Press E for a shield, 30% more speed and a 60 s quest to disarm the armed: 60 Prestige each, with a celebration. Tapping raises the shield over your front for 0.3 s (then 0.9 s before you can raise it again); holding keeps it up, but you walk at normal speed behind it. A sword that lands on it disarms its owner, and raising it right into someone armed disarms them too. A shield raised too early is down again when the blade lands |
 | Revival (cyan) | A ghost presses E to come back |
 
 A devil or angel totem moves somewhere else when its quest is taken and returns 30 s later. Quests end when the
@@ -108,7 +128,8 @@ rules: they only know flowers they have seen or sensed, they use the same speeds
 they act only through the same input a keyboard produces.
 
 Everyone plays for themselves, and a bot never waits around: it always heads for the closest way to earn
-Prestige, which is a running flower hunt, a free hunt spot to start, or a devil or angel totem. Each bot has a role
+Prestige, which is a running flower hunt, a free hunt spot to start, a pigeon shoot to start or join, or a devil or
+angel totem. Each bot has a role
 that makes its favourite count as closer (`ROLE_PREFERENCE` in `src/sim/ai.ts`). A **fighter** walks a bit further
 for a devil totem, a **guardian** for an angel totem, and a **builder** for flowers, but none of them walks across
 the map for it when something else is much nearer. Bots in a hunt stick with it until it is nearly picked clean.
@@ -116,7 +137,7 @@ the map for it when something else is much nearer. Bots in a hunt stick with it 
 Bram (guardian) is a steady all-rounder, Ilse (fighter) is a fast runner, Joost (guardian) relies on Sixth sense
 and has quick shield reflexes, Noor (builder) has sharp eyes and slow legs, Fenna (builder) is a careful searcher,
 and Tijs (fighter) is a careless sprinter who tramples flowers. With a sword they close in and swing, with a bow
-they keep their distance and lead their shots, with a shield they go after armed players; with nobody to fight they
+they keep their distance and lead their shots, with a shield they go after armed players, closing the last few meters behind a raised shield; with nobody to fight they
 gather flowers meanwhile. Their blocks are not perfect: each attack gets one roll against their reflexes. As
 ghosts they walk to the nearest revival totem.
 
@@ -124,23 +145,28 @@ The number of AI players is chosen on the start screen, up to 100. Bigger crowds
 totems, and bots prefer quiet places: every other player at or headed for a spot makes it count as further
 away, so a very near hunt still wins but a deserted one beats a popular one at a similar distance.
 
+At a pigeon shoot, a bot borrows a catapult, picks a pigeon it can see, and walks (never sprints, unless it is
+careless) to a spot 8 to 13 m away with no tree trunk in the way. It leads pigeons in flight, follows the ones that
+fly out of reach, and walks among the trees when it sees none. Its aim is a little off on each shot, more so at a
+bird in flight.
+
 ## Code layout
 
 - `src/sim/`: the game rules and AI, with no rendering, so they run headless in tests.
-  - `sim.ts`: players, movement, picking, trampling, the hunt spots, totems, quests and combat.
+  - `sim.ts`: players, movement, picking, trampling, the hunt and shoot spots, pigeons, totems, quests and combat.
   - `ai.ts`: bot brains and the director that runs them.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
-  - `world.ts`: the generated landscape (height map, streams, bridges, props) and picking hunt areas.
+  - `world.ts`: the generated landscape (height map, streams, bridges, props, all tiling seamlessly around the wrap-around map) and picking hunt areas.
   - `nav.ts`: A* path finding for AI players.
   - `roster.ts`: the AI players.
 - `src/render/view.ts`: three.js scene. Flowers are drawn only if your character can perceive them.
 - `src/net.ts`: browser-hosted multiplayer over WebRTC.
 - `src/audio.ts`: generated music and sound effects (Web Audio, no audio files). The music speeds up and adds drums during a hunt, and gets more urgent in the last 15 seconds of your own hunt.
 - `src/hud.ts`, `src/input.ts`, `src/main.ts`: overlay, controls and the game loop.
-- `test/sim.test.ts`: rule tests and headless AI games (`npm test`).
+- `test/sim.test.ts`, `test/pigeons.test.ts`: rule tests and headless AI games (`npm test`).
 
 ## Not in this prototype
 
-Directional combat, wounds, the wider world and the other sport games. The open design questions in
+Directional combat, wounds, the wider world, the Ranged attack and Sneaking skills, and the other sport games. The open design questions in
 the Sport games section (whether interferers should gain, queues for the arena, how much Prestige sports pay)
 are answered here with simple placeholder choices that are easy to change.

@@ -1,9 +1,12 @@
-import { Rng, Vec2, add, dist, fromHeading, norm, scale, sub, v } from './math';
+import { Rng, Vec2, add, dist, fromHeading, norm, scale, setWrapPeriod, sub, v, wrap, wrapCoord, wrapDelta, wrapPeriod } from './math';
 
 /**
  * A procedurally generated landscape: rolling hills, streams with bridges,
  * boulders, groves of trees and bushes. Flower hunt arenas are picked from it
  * on the fly, so each hunt can happen somewhere else.
+ *
+ * The map wraps around like a torus: everything in it, the hills, streams,
+ * groves and noise, tiles seamlessly across the east-west and north-south edges.
  */
 
 export interface Tree {
@@ -66,11 +69,18 @@ class ValueNoise {
     for (let i = 0; i < 512; i++) this.perm[i] = p[i & 255];
     for (let i = 0; i < 256; i++) this.vals[i] = rng.next() * 2 - 1;
   }
+  private period = 0;
   private lattice(ix: number, iz: number) {
+    const P = this.period;
+    if (P > 0) {
+      ix = ((ix % P) + P) % P;
+      iz = ((iz % P) + P) % P;
+    }
     return this.vals[this.perm[(ix & 255) + this.perm[iz & 255]]];
   }
-  /** Smooth noise in -1..1. */
-  at(x: number, z: number) {
+  /** Smooth noise in -1..1 that repeats every `period` lattice cells (0: never). */
+  at(x: number, z: number, period = 0) {
+    this.period = period;
     const ix = Math.floor(x);
     const iz = Math.floor(z);
     const fx = x - ix;
@@ -94,8 +104,10 @@ const BUCKET = 8;
 
 export class World {
   readonly halfSize: number;
-  /** Samples per side of the 1 m height and water grids. */
+  /** Samples per side of the 1 m height and water grids (the grid wraps around). */
   readonly n: number;
+  /** The width of the map: walking this far in a straight line brings you back. */
+  readonly size: number;
   private readonly heights: Float32Array;
   /** Distance to the nearest stream's centerline (capped), per sample. */
   private readonly streamDist: Float32Array;
@@ -119,7 +131,9 @@ export class World {
   ) {
     const rng = new Rng(seed);
     this.halfSize = halfSize;
-    this.n = halfSize * 2 + 1;
+    this.size = halfSize * 2;
+    this.n = this.size;
+    setWrapPeriod(this.size);
     this.noise = new ValueNoise(rng);
     this.detail = new ValueNoise(rng);
     this.heights = new Float32Array(this.n * this.n);
@@ -139,47 +153,58 @@ export class World {
     this.spawnPoint = this.findLand(rng, this.firstArena.center, this.firstArena.radius + 8, this.firstArena.radius + 14);
   }
 
+  /** Noise with features about `scale` meters across that tiles seamlessly around the map. */
+  private tiled(noise: ValueNoise, x: number, z: number, scale: number, ox = 0, oz = 0) {
+    const cells = Math.max(1, Math.round(this.size / scale));
+    const k = cells / this.size;
+    return noise.at((x + this.halfSize) * k + ox, (z + this.halfSize) * k + oz, cells);
+  }
+
   private baseHeight(x: number, z: number) {
-    const n = this.noise;
-    const h = n.at(x / 90, z / 90) * 11 + n.at(x / 35 + 17, z / 35 - 5) * 4 + this.detail.at(x / 9, z / 9) * 0.5;
+    const h =
+      this.tiled(this.noise, x, z, 90) * 11 + this.tiled(this.noise, x, z, 35, 17, -5) * 4 + this.tiled(this.detail, x, z, 9) * 0.5;
     return h < 0 ? h * 0.6 : h; // flatter valleys make meadows
   }
 
   // ---- streams and bridges ---------------------------------------------------
 
+  /**
+   * A stream that runs all the way around the map and joins up with itself:
+   * the first runs east-west, the second north-south. It meanders with a few
+   * waves that fit a whole number of times around, so both ends meet.
+   */
   private addStream(rng: Rng, index: number) {
     const H = this.halfSize;
-    // Start on one edge and head roughly across the map, meandering.
-    const side = (index * 2 + rng.int(0, 2)) % 4;
-    const t = rng.range(-H * 0.6, H * 0.6);
-    const starts = [v(-H, t), v(H, t), v(t, -H), v(t, H)];
-    const dirs = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
-    let p = starts[side];
-    const base = dirs[side] + rng.range(-0.4, 0.4);
-    let h = base;
-    const points: Vec2[] = [p];
-    for (let i = 0; i < 400; i++) {
-      h += this.detail.at(i * 0.07 + index * 50, 3.3) * 0.25 + (base - h) * 0.03;
-      p = add(p, scale(fromHeading(h), 3));
-      points.push(p);
-      if (Math.abs(p.x) > H + 2 || Math.abs(p.z) > H + 2) break;
+    const L = this.size;
+    const alongX = index % 2 === 0;
+    const t = rng.range(-H, H);
+    const waves = [1, 2, 3, 5].map((k, i) => ({
+      k,
+      amp: [rng.range(12, 30), rng.range(6, 14), rng.range(3, 7), rng.range(1, 3)][i],
+      phase: rng.range(0, Math.PI * 2),
+    }));
+    const lateral = (a: number) =>
+      t + waves.reduce((sum, w) => sum + w.amp * Math.sin((2 * Math.PI * w.k * (a + H)) / L + w.phase), 0);
+    const steps = Math.round(L / 3);
+    const points: Vec2[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const a = -H + (L * i) / steps;
+      const b = lateral(a);
+      points.push(alongX ? v(a, b) : v(b, a));
     }
-    // The water follows the terrain, smoothed along the course and sunk into a channel.
-    const raw = points.map((q) => this.baseHeight(q.x, q.z));
-    const waterY = raw.map((_, i) => {
+    // The water follows the terrain, smoothed along the course (all the way round) and sunk into a channel.
+    const raw = points.slice(0, steps).map((q) => this.baseHeight(wrapCoord(q.x), wrapCoord(q.z)));
+    const waterY = points.map((_, i) => {
       let sum = 0;
-      let cnt = 0;
-      for (let k = Math.max(0, i - 8); k <= Math.min(raw.length - 1, i + 8); k++) {
-        sum += raw[k];
-        cnt++;
-      }
-      return sum / cnt - 1.2;
+      for (let k = i - 8; k <= i + 8; k++) sum += raw[((k % steps) + steps) % steps];
+      return sum / 17 - 1.2;
     });
     this.streams.push({ points, waterY });
   }
 
   private carveStreams() {
     const H = this.halfSize;
+    const L = this.size;
     const half = STREAM_HALF_WIDTH;
     const reach = half * 5;
     for (const s of this.streams) {
@@ -188,15 +213,16 @@ export class World {
         const b = s.points[k + 1];
         const ab = sub(b, a);
         const abl = ab.x * ab.x + ab.z * ab.z;
-        const minX = Math.max(-H, Math.floor(Math.min(a.x, b.x) - reach));
-        const maxX = Math.min(H, Math.ceil(Math.max(a.x, b.x) + reach));
-        const minZ = Math.max(-H, Math.floor(Math.min(a.z, b.z) - reach));
-        const maxZ = Math.min(H, Math.ceil(Math.max(a.z, b.z) + reach));
+        const minX = Math.floor(Math.min(a.x, b.x) - reach);
+        const maxX = Math.ceil(Math.max(a.x, b.x) + reach);
+        const minZ = Math.floor(Math.min(a.z, b.z) - reach);
+        const maxZ = Math.ceil(Math.max(a.z, b.z) + reach);
         for (let z = minZ; z <= maxZ; z++) {
           for (let x = minX; x <= maxX; x++) {
             const t = Math.max(0, Math.min(1, ((x - a.x) * ab.x + (z - a.z) * ab.z) / abl));
             const d = Math.hypot(x - (a.x + ab.x * t), z - (a.z + ab.z * t));
-            const idx = (z + H) * this.n + (x + H);
+            // The course may run past the edge: the cell is wherever that lands on the map.
+            const idx = ((((z + H) % L) + L) % L) * this.n + ((((x + H) % L) + L) % L);
             if (d < this.streamDist[idx]) {
               this.streamDist[idx] = d;
               this.waterLevel[idx] = s.waterY[k] + (s.waterY[k + 1] - s.waterY[k]) * t;
@@ -231,7 +257,7 @@ export class World {
     for (let i = 1; i < s.points.length - 1; i++) {
       walked += 3;
       const c = s.points[i];
-      if (walked < 50 || Math.abs(c.x) > this.halfSize - 10 || Math.abs(c.z) > this.halfSize - 10) continue;
+      if (walked < 50) continue;
       walked = rng.range(-10, 10);
       const tangent = norm(sub(s.points[i + 1], s.points[i - 1]));
       const dir = v(-tangent.z, tangent.x);
@@ -246,7 +272,7 @@ export class World {
       const b = add(c, scale(dir, length / 2));
       const water = this.sample(this.waterLevel, c.x, c.z);
       this.bridges.push({
-        center: c,
+        center: wrap(c),
         dir,
         length,
         width: 3,
@@ -259,9 +285,9 @@ export class World {
   // ---- props -----------------------------------------------------------------
 
   private scatterProps(rng: Rng) {
-    const H = this.halfSize - 3;
-    const grove = (x: number, z: number) => this.noise.at(x / 40 + 31, z / 40 - 9);
-    const bushy = (x: number, z: number) => this.noise.at(x / 25 - 13, z / 25 + 41);
+    const H = this.halfSize;
+    const grove = (x: number, z: number) => this.tiled(this.noise, x, z, 40, 31, -9);
+    const bushy = (x: number, z: number) => this.tiled(this.noise, x, z, 25, -13, 41);
     const free = (p: Vec2, r: number) =>
       this.streamDistAt(p) > STREAM_HALF_WIDTH + r + 1 &&
       this.obstaclesNear(p, r + 1.2).length === 0 &&
@@ -318,17 +344,21 @@ export class World {
   // ---- queries ---------------------------------------------------------------
 
   private sample(arr: Float32Array, x: number, z: number) {
-    const H = this.halfSize;
-    const fx = Math.max(0, Math.min(this.n - 1.001, x + H));
-    const fz = Math.max(0, Math.min(this.n - 1.001, z + H));
+    const n = this.n;
+    const fx = wrapCoord(x) + this.halfSize;
+    const fz = wrapCoord(z) + this.halfSize;
     const i = Math.floor(fx);
     const j = Math.floor(fz);
     const tx = fx - i;
     const tz = fz - j;
-    const a = arr[j * this.n + i];
-    const b = arr[j * this.n + i + 1];
-    const c = arr[(j + 1) * this.n + i];
-    const d = arr[(j + 1) * this.n + i + 1];
+    const i0 = ((i % n) + n) % n;
+    const j0 = ((j % n) + n) % n;
+    const i1 = (i0 + 1) % n;
+    const j1 = (j0 + 1) % n;
+    const a = arr[j0 * n + i0];
+    const b = arr[j0 * n + i1];
+    const c = arr[j1 * n + i0];
+    const d = arr[j1 * n + i1];
     return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
   }
 
@@ -370,10 +400,8 @@ export class World {
     return br ? Math.max(br.y + 0.15, this.terrainAt(p.x, p.z)) : this.terrainAt(p.x, p.z);
   }
 
-  /** Players cannot walk into streams, except over bridges, or off the map. */
+  /** Players cannot walk into streams, except over bridges. (There is no edge: the map wraps around.) */
   blocked(p: Vec2) {
-    const H = this.halfSize - 1;
-    if (Math.abs(p.x) > H || Math.abs(p.z) > H) return true;
     return this.isWater(p) && !this.bridgeAt(p);
   }
 
@@ -382,9 +410,8 @@ export class World {
   /** A good spot for a flower hunt: dry, not too steep, and with bushes to hide flowers in. */
   findArenaSite(rng: Rng, near: Vec2, minDist: number, maxDist: number, id: number): Arena | null {
     for (let attempt = 0; attempt < 500; attempt++) {
-      const c = add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(minDist, maxDist)));
+      const c = wrap(add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(minDist, maxDist))));
       const radius = rng.range(20, 26);
-      if (Math.abs(c.x) > this.halfSize - radius - 6 || Math.abs(c.z) > this.halfSize - radius - 6) continue;
       if (this.streamDistAt(c) < radius + 4) continue;
       let lo = Infinity;
       let hi = -Infinity;
@@ -405,10 +432,49 @@ export class World {
     return null;
   }
 
+  /**
+   * A good spot for a pigeon shoot: dry, not too steep, open enough to walk and
+   * aim, with enough trees for the pigeons to sit in.
+   */
+  findShootSite(rng: Rng, near: Vec2, minDist: number, maxDist: number, id: number): Arena | null {
+    for (let attempt = 0; attempt < 600; attempt++) {
+      const c = wrap(add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(minDist, maxDist))));
+      const radius = rng.range(34, 42);
+      if (this.streamDistAt(c) < radius * 0.4) continue;
+      if (this.obstaclesNear(c, 3).length > 0 || this.blocked(c)) continue; // room for the marker stone
+      const trees = this.treesNear(c, radius - 2);
+      if (trees.length < 14 || trees.length > 140) continue;
+      if (this.obstaclesNear(c, radius).length > 200) continue;
+      return { id, center: c, radius };
+    }
+    return null;
+  }
+
+  /** Trees whose trunks stand within r of p. */
+  treesNear(p: Vec2, r: number): Tree[] {
+    return this.trees.filter(
+      (t) => Math.abs(wrapDelta(t.pos.x - p.x)) <= r && Math.abs(wrapDelta(t.pos.z - p.z)) <= r && dist(t.pos, p) <= r,
+    );
+  }
+
+  /**
+   * A spot on top of a tree's crown, matching how the renderer draws trees: a crown
+   * of radius r (squashed to 0.85 r high) above a trunk of 0.45 of the tree's height.
+   * Pigeons sit near the top, so they can be seen from every side (from a little
+   * way off: right below, the crown hides them). The angle picks the side.
+   */
+  perchSpot(t: Tree, angle: number): { pos: Vec2; y: number } {
+    const ground = this.terrainAt(t.pos.x, t.pos.z) - 0.1;
+    const r = t.blossom ? t.height * 0.42 : t.height * 0.38;
+    const cy = ground + t.height * 0.45 + r * 0.7;
+    const out = 0.25;
+    return { pos: add(t.pos, scale(fromHeading(angle), out * r)), y: cy + r * 0.85 * Math.sqrt(1 - out * out) + 0.15 };
+  }
+
   /** A dry, unobstructed point between rMin and rMax from c. */
   findLand(rng: Rng, c: Vec2, rMin: number, rMax: number): Vec2 {
     for (let attempt = 0; attempt < 300; attempt++) {
-      const p = add(c, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(rMin, rMax)));
+      const p = wrap(add(c, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(rMin, rMax))));
       if (this.blocked(p) || this.obstaclesNear(p, 1.5).length > 0) continue;
       return p;
     }
@@ -416,8 +482,18 @@ export class World {
   }
 }
 
+/** Buckets wrap around with the map: a bucket index is taken modulo the number across. */
+function bucketIndex(c: number) {
+  const across = Math.max(1, Math.round(wrapPeriodOr(2000) / BUCKET));
+  return ((Math.floor((c + 1000) / BUCKET) % across) + across) % across;
+}
+
 function bucketKey(p: Vec2) {
-  return Math.floor((p.x + 1000) / BUCKET) * 10000 + Math.floor((p.z + 1000) / BUCKET);
+  return bucketIndex(wrapCoord(p.x)) * 10000 + bucketIndex(wrapCoord(p.z));
+}
+
+function wrapPeriodOr(fallback: number) {
+  return wrapPeriod() || fallback;
 }
 
 function pushTo<T>(m: Map<number, T[]>, key: number, item: T) {
@@ -428,8 +504,14 @@ function pushTo<T>(m: Map<number, T[]>, key: number, item: T) {
 
 function nearby<T>(m: Map<number, T[]>, p: Vec2, r: number): T[] {
   const out: T[] = [];
-  for (let bx = Math.floor((p.x - r + 1000) / BUCKET); bx <= Math.floor((p.x + r + 1000) / BUCKET); bx++) {
-    for (let bz = Math.floor((p.z - r + 1000) / BUCKET); bz <= Math.floor((p.z + r + 1000) / BUCKET); bz++) {
+  const across = Math.max(1, Math.round(wrapPeriodOr(2000) / BUCKET));
+  const span = Math.min(across - 1, Math.ceil((2 * r) / BUCKET) + 1);
+  const bx0 = Math.floor((wrapCoord(p.x) - r + 1000) / BUCKET);
+  const bz0 = Math.floor((wrapCoord(p.z) - r + 1000) / BUCKET);
+  for (let dx = 0; dx <= span; dx++) {
+    for (let dz = 0; dz <= span; dz++) {
+      const bx = (((bx0 + dx) % across) + across) % across;
+      const bz = (((bz0 + dz) % across) + across) % across;
       const list = m.get(bx * 10000 + bz);
       if (list) out.push(...list);
     }

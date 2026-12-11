@@ -1,5 +1,5 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
-import { Vec2, clampLen, dist, v } from './sim/math';
+import { Vec2, clampLen, dist, v, wrap, wrapDelta } from './sim/math';
 import {
   ARROW_GRAVITY,
   ARROW_SPEED,
@@ -9,8 +9,10 @@ import {
   Flower,
   GameResult,
   HuntSpot,
+  Pigeon,
   Player,
   PlayerInput,
+  ShootSpot,
   Sim,
   SimEvent,
   Totem,
@@ -51,6 +53,8 @@ interface Snapshot {
   time: number;
   hunts: HuntSpot[];
   fields: BallField[];
+  ranges: ShootSpot[];
+  pigeons: Pigeon[];
   totems: Totem[];
   arrows: Arrow[];
   players: PlayerState[];
@@ -199,9 +203,11 @@ export class Host {
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
+        hold: !!i?.hold,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
         ...(typeof i?.face === 'number' && Number.isFinite(i.face) ? { face: i.face } : {}),
+        ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
       };
     }
   }
@@ -234,6 +240,8 @@ export function makeSnapshot(sim: Sim): Snapshot {
     time: sim.time,
     hunts: sim.hunts,
     fields: sim.fields,
+    ranges: sim.ranges,
+    pigeons: sim.pigeons,
     totems: sim.totems,
     arrows: sim.arrows,
     players: sim.players.map(({ input: _input, ...rest }) => rest),
@@ -302,7 +310,9 @@ export class Guest {
   apply(sim: Sim, s: Snapshot) {
     sim.time = s.time;
     sim.hunts.splice(0, sim.hunts.length, ...s.hunts);
-    sim.fields.splice(0, sim.fields.length, ...s.fields);
+    sim.fields.splice(0, sim.fields.length, ...(s.fields ?? []));
+    sim.ranges.splice(0, sim.ranges.length, ...(s.ranges ?? []));
+    sim.pigeons.splice(0, sim.pigeons.length, ...(s.pigeons ?? []));
     sim.totems.splice(0, sim.totems.length, ...s.totems);
     sim.arrows.splice(0, sim.arrows.length, ...s.arrows);
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);
@@ -335,16 +345,19 @@ export class Guest {
 
   /** Glide drawn positions toward the latest snapshot, to hide the 20 Hz updates. */
   smooth(sim: Sim, dt: number) {
-    // Keep-up balls and arrows fly on between snapshots.
+    // The clock runs on between snapshots, so pigeons fly smoothly (the next snapshot resets it).
+    sim.time += dt;
+    // Keep-up balls fly on between snapshots.
     for (const f of sim.fields) {
       const b = f.ball;
       if (!b) continue;
-      b.pos = v(b.pos.x + b.vel.x * dt, b.pos.z + b.vel.z * dt);
+      b.pos = wrap(v(b.pos.x + b.vel.x * dt, b.pos.z + b.vel.z * dt));
       b.y += b.vy * dt;
       b.vy -= BALL_GRAVITY * dt;
     }
+    // Arrows fly on between snapshots.
     for (const a of sim.arrows) {
-      a.pos = v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt);
+      a.pos = wrap(v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt));
       a.y += a.vy * dt;
       a.vy -= ARROW_GRAVITY * dt;
     }
@@ -354,7 +367,8 @@ export class Guest {
       if (dist(p.pos, t) > 6) p.pos = { ...t };
       else {
         const k = Math.min(1, dt * 15);
-        p.pos = v(p.pos.x + (t.x - p.pos.x) * k, p.pos.z + (t.z - p.pos.z) * k);
+        // The short way, also across the edge of the wrap-around map.
+        p.pos = wrap(v(p.pos.x + wrapDelta(t.x - p.pos.x) * k, p.pos.z + wrapDelta(t.z - p.pos.z) * k));
       }
     }
   }

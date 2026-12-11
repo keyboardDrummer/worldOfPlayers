@@ -1,14 +1,18 @@
-import { Rng, Vec2, add, angleDiff, dist, fromHeading, heading, len, norm, scale, sub, v } from './math';
+
+import { Rng, Vec2, add, angleDiff, dist, fromHeading, heading, len, norm, scale, sub, v, wrapDelta } from './math';
 import {
   ARROW_SPEED,
   BALL_PASS_DIST,
   BALL_SERVE_RANGE,
-  BASH_RANGE,
   Ball,
   BallField,
   BLOCK_TIME,
+  CATAPULT_DRAW,
   CLAIM_RANGE,
   HuntSpot,
+  Pigeon,
+  ShootGame,
+  ShootSpot,
   PICK_RANGE,
   PLAYER_RADIUS,
   Player,
@@ -19,6 +23,7 @@ import {
   TOTEM_RANGE,
   Totem,
   emptyInput,
+  pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
 import { sightRange } from './skills';
@@ -38,12 +43,13 @@ import { sightRange } from './skills';
  */
 export type Role = 'builder' | 'fighter' | 'guardian';
 
-export const ROLE_PREFERENCE: Record<Role, { hunt: number; ball: number; devil: number; angel: number }> = {
+export const ROLE_PREFERENCE: Record<Role, { hunt: number; shoot: number; ball: number; devil: number; angel: number }> = {
   // Devil quests pay well, so everyone likes them a bit; fighters love them.
+  // A pigeon shoot is about aim, which fighters like a little more than flowers.
   // Keep-up is team play: guardians like it most, fighters least.
-  builder: { hunt: 1.4, ball: 1.1, devil: 1.3, angel: 0.9 },
-  fighter: { hunt: 1, ball: 0.7, devil: 2.6, angel: 0.8 },
-  guardian: { hunt: 1, ball: 1.4, devil: 1.1, angel: 1.8 },
+  builder: { hunt: 1.4, shoot: 1.1, ball: 1.1, devil: 1.3, angel: 0.9 },
+  fighter: { hunt: 1, shoot: 1.3, ball: 0.7, devil: 2.6, angel: 0.8 },
+  guardian: { hunt: 1, shoot: 1.1, ball: 1.4, devil: 1.1, angel: 1.8 },
 };
 
 export interface Personality {
@@ -58,25 +64,34 @@ export interface Personality {
 /** A hunt goal remembers which game it was for (null: the spot was free), so it ends with that game. */
 type Goal =
   | { kind: 'hunt'; spot: HuntSpot; gameId: number | null }
+  | { kind: 'shoot'; spot: ShootSpot; gameId: number | null }
   | { kind: 'totem'; totem: Totem }
   | { kind: 'ball'; field: BallField };
 
-type Mode = 'claim' | 'hunt' | 'ball' | 'totem' | 'devil' | 'angel' | 'ghost';
+/** The crowd key of a goal: h<arena id> for a hunt spot, s<arena id> for a shoot spot, b<arena id> for a keep-up field, t<id> for a totem. */
+const goalKey = (g: Goal) =>
+  g.kind === 'hunt' ? `h${g.spot.arena.id}` : g.kind === 'shoot' ? `s${g.spot.arena.id}` : g.kind === 'ball' ? `b${g.field.arena.id}` : `t${g.totem.id}`;
+
+/** A bot shoots pigeons from about this far: close enough to aim, far enough not to startle them. */
+const SHOOT_NEAR = 8;
+const SHOOT_FAR = 13;
+/** How far a bot fires at a bird in flight. */
+const SHOOT_FLYING_MAX = 18;
 
 /** A bot alone at a keep-up field with no ball gives up after this long. */
 const LONELY_SECONDS = 8;
 /** How far off (m) a bot with Sight 0 may guess where a keep-up ball comes down. */
 export const KEEPUP_JUDGE_ERROR = 1.6;
 
-/** The crowd key of a goal: h<arena id> for hunts, b<arena id> for keep-up fields, t<id> for totems. */
-export const goalKey = (g: Goal) =>
-  g.kind === 'hunt' ? `h${g.spot.arena.id}` : g.kind === 'ball' ? `b${g.field.arena.id}` : `t${g.totem.id}`;
+type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'ball';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
 /** How often a bot reconsiders where to go. */
 /** A bot keeps its goal until it is gone or done; this is only a safety net against getting stuck on one. */
 const GOAL_MAX_HOLD = 60;
+/** How close an angel bot gets before holding its shield up. */
+const ANGEL_SHIELD_UP_RANGE = 4;
 /** How much a bot's taste varies from one choice to the next (costs are scaled by e^±this). */
 const GOAL_WHIM = 0.6;
 
@@ -102,6 +117,14 @@ export class BotBrain {
   playsAt: (q: Player, f: BallField) => boolean = (q, f) => dist(q.pos, f.arena.center) <= f.arena.radius + 4;
   /** Who it is after during a quest. */
   targetPlayer: number | null = null;
+  /** The pigeon it is after during a shoot, and where it stands to shoot it. */
+  targetPigeon: number | null = null;
+  private stand: { pigeon: number; at: Vec2; from: Vec2 } | null = null;
+  private scoutTree: number | null = null;
+  /** This shot's aiming error (heading and height), drawn when the bot pulls back the catapult. */
+  private aimError = { yaw: 0, y: 0 };
+  /** Pigeons it gave up on for now (no clear shot), until the given time. */
+  private skip = new Map<number, number>();
   private visited = new Set<number>();
   /** How long it has been alone at a keep-up field with nobody to pass to. */
   private lonely = 0;
@@ -167,6 +190,12 @@ export class BotBrain {
       case 'ball':
         this.keepUp(input, dt);
         break;
+      case 'range':
+        this.goToRange(input);
+        break;
+      case 'shoot':
+        this.shoot(input);
+        break;
     }
     // Anyone with a shield raises it against attacks, whatever else they are doing.
     if (p.item === 'shield') this.defend(input);
@@ -181,6 +210,7 @@ export class BotBrain {
     }
     if (p.item === 'sword' || p.item === 'bow') return 'devil';
     if (p.item === 'shield') return 'angel';
+    if (p.item === 'catapult') return 'shoot';
     if (this.goalTimer <= 0 || !this.goalValid()) {
       this.goalTimer = GOAL_MAX_HOLD;
       this.goal = this.chooseGoal(true);
@@ -188,6 +218,7 @@ export class BotBrain {
     const g = this.goal;
     if (g?.kind === 'totem') return 'totem';
     if (g?.kind === 'ball') return 'ball';
+    if (g?.kind === 'shoot') return 'range';
     if (g?.kind === 'hunt') {
       this.setSpot(g.spot);
       return g.spot.game ? 'hunt' : 'claim';
@@ -200,6 +231,15 @@ export class BotBrain {
     if (!g) return false;
     if (g.kind === 'totem') return g.totem.readyAt <= this.sim.time && !this.player.quest;
     if (g.kind === 'ball') return this.lonely < LONELY_SECONDS;
+    if (g.kind === 'shoot') {
+      if (!this.sim.ranges.includes(g.spot)) return false;
+      const shoot = g.spot.game;
+      if (g.gameId === null) {
+        if (shoot) g.gameId = shoot.id;
+        return true;
+      }
+      return shoot?.id === g.gameId && this.pigeonsLeft(shoot) > 0;
+    }
     if (!this.sim.hunts.includes(g.spot)) return false;
     const game = g.spot.game;
     if (g.gameId === null) {
@@ -216,7 +256,7 @@ export class BotBrain {
    * The closest way to earn Prestige, with the bot's favourite counting as closer.
    * Each choice is a little whimsical, so bots do not all flock to the same place.
    */
-  private chooseGoal(withTotems: boolean): Goal | null {
+  private chooseGoal(withTotems: boolean, withShoots = withTotems): Goal | null {
     const sim = this.sim;
     const p = this.player;
     const pref = ROLE_PREFERENCE[this.personality.role];
@@ -257,6 +297,23 @@ export class BotBrain {
       }
     }
     if (best?.kind === 'ball' && cur !== best) this.lonely = 0;
+    if (withShoots && !p.item) {
+      for (const r of sim.ranges) {
+        const a = r.arena;
+        // A catapult is borrowed at the marker, so that is where the bot heads.
+        let cost = (dist(p.pos, a.center) + 5) / pref.shoot;
+        if (r.game) {
+          if (this.pigeonsLeft(r.game) <= 3) cost *= 2; // nearly over
+        } else if (sim.time < r.freeAt) cost *= 1.2;
+        cost *= 1 + 0.3 * this.crowd(`s${a.id}`, this);
+        cost *= this.whim();
+        if (cur?.kind === 'shoot' && cur.spot === r) cost *= 0.8;
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { kind: 'shoot', spot: r, gameId: r.game?.id ?? null };
+        }
+      }
+    }
     if (withTotems && !p.quest) {
       const armed = sim.players.some((q) => q !== p && !q.ghost && (q.item === 'sword' || q.item === 'bow'));
       for (const t of sim.totems) {
@@ -306,7 +363,7 @@ export class BotBrain {
   /** With nobody to fight right now, a quest holder gathers flowers at the best hunt spot. */
   private gather(input: PlayerInput) {
     // Keep the hunt we were heading for while it lasts; otherwise choose one.
-    if (this.goal?.kind !== 'hunt' || !this.goalValid()) this.goal = this.chooseGoal(false);
+    if (this.goal?.kind !== 'hunt' || !this.goalValid()) this.goal = this.chooseGoal(false, false);
     const g = this.goal;
     if (g?.kind !== 'hunt') return;
     this.setSpot(g.spot);
@@ -412,6 +469,153 @@ export class BotBrain {
     const base = dist(from, to) > 0.5 ? heading(sub(to, from)) : this.rng.range(-Math.PI, Math.PI);
     const err = this.personality.careless ? 0.35 : 0.12;
     return base + this.rng.range(-err, err);
+  }
+
+  // ---- pigeon shoots ---------------------------------------------------------
+
+  private pigeonsLeft(g: ShootGame): number {
+    let n = 0;
+    for (const id of g.pigeonIds) {
+      const pg = this.sim.pigeon(id);
+      if (pg && (pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving))) n++;
+    }
+    return n;
+  }
+
+  /** Walk to a shoot spot's marker: start the shoot there, or borrow a catapult for one that runs. */
+  private goToRange(input: PlayerInput) {
+    const p = this.player;
+    const r = (this.goal as { spot: ShootSpot }).spot;
+    const d = dist(p.pos, r.arena.center);
+    // Walk, not sprint, the last stretch through a running shoot: sprinting scares the pigeons.
+    const sprint = p.stamina > 2 && (r.game ? d > r.arena.radius + 12 : d > 30);
+    if (d > CLAIM_RANGE - 0.6) this.moveTo(input, r.arena.center, sprint);
+    else input.interact = true;
+  }
+
+  private shoot(input: PlayerInput) {
+    const sim = this.sim;
+    const p = this.player;
+    const r = sim.rangeOf(p) ?? sim.ranges.find((x) => x.game && dist(p.pos, x.arena.center) < x.arena.radius + 8);
+    const g = r?.game;
+    if (!r || !g) return; // the catapult goes back in a moment
+    let target = this.targetPigeon !== null ? sim.pigeon(this.targetPigeon) : undefined;
+    const usable = (pg: Pigeon | undefined) =>
+      !!pg && (pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving)) && sim.canSeePigeon(p, pg);
+    // Keep the target through a draw; otherwise re-pick a few times a second.
+    if (!usable(target) || (this.retarget && !p.action)) {
+      this.retarget = false;
+      target = this.choosePigeon(g);
+    }
+    this.targetPigeon = target ? target.id : null;
+    if (!target) {
+      this.scout(input, g);
+      return;
+    }
+    const d = dist(p.pos, target.pos);
+    const flying = target.state === 'flying';
+    if (!flying) {
+      // Find a place to shoot from: not too close, not too far, with no trunk in the way.
+      const ok = d >= SHOOT_NEAR - 2 && d <= SHOOT_FAR + 3 && sim.clearShot(p.pos, target.pos);
+      if (!ok) {
+        const stand = this.standFor(target);
+        if (!stand || dist(p.pos, stand) < 0.3) {
+          // Nowhere to shoot it from (or the spot is no good after all): try another one for a while.
+          this.skip.set(target.id, sim.time + 8);
+          this.targetPigeon = null;
+          this.scout(input, g);
+          return;
+        }
+        const sprint = !!this.personality.careless && dist(p.pos, stand) > 12 && p.stamina > 1;
+        if (dist(p.pos, stand) < 2) this.steer(input, stand, false);
+        else this.moveTo(input, stand, sprint);
+        return;
+      }
+    } else if (d > SHOOT_FLYING_MAX) {
+      // Out of reach in flight: follow it to the tree it is heading for.
+      const goal = target.leaving ? r.arena.center : add(target.to.pos, scale(norm(sub(p.pos, target.to.pos)), SHOOT_FAR - 2));
+      this.moveTo(input, goal, false);
+      return;
+    }
+    // Aim where the pigeon will be when the stone gets there.
+    const release = p.action ? p.action.end : sim.time + CATAPULT_DRAW;
+    let at = pigeonAt(target, release);
+    for (let k = 0; k < 2; k++) at = pigeonAt(target, release + dist(p.pos, at.pos) / ARROW_SPEED);
+    if (!p.action) {
+      // A fresh aiming error for each shot: a perched bird is the easier mark.
+      const spread = flying ? 0.12 : 0.08;
+      this.aimError = { yaw: this.rng.range(-spread, spread), y: this.rng.range(-0.5, 0.5) };
+    }
+    const aim = heading(sub(at.pos, p.pos)) + this.aimError.yaw;
+    input.face = aim;
+    input.aimDist = dist(p.pos, at.pos);
+    input.aimY = at.y + this.aimError.y;
+    if (p.action) input.aim = aim;
+    else if (sim.time >= p.readyAt) {
+      input.use = true;
+      input.aim = aim;
+    }
+  }
+
+  /** The visible pigeon most worth a shot: close, sitting still, and not someone else's target. */
+  private choosePigeon(g: ShootGame): Pigeon | undefined {
+    const sim = this.sim;
+    const p = this.player;
+    let best: Pigeon | undefined;
+    let bestScore = Infinity;
+    for (const id of g.pigeonIds) {
+      const pg = sim.pigeon(id);
+      if (!pg || !(pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving)) || !sim.canSeePigeon(p, pg)) continue;
+      if ((this.skip.get(pg.id) ?? 0) > sim.time) continue;
+      const d = dist(p.pos, pg.pos);
+      let score = Math.abs(d - (SHOOT_NEAR + SHOOT_FAR) / 2);
+      if (pg.state === 'flying') score += d > SHOOT_FLYING_MAX ? 99 : 6;
+      if (pg.id === this.targetPigeon) score -= 3;
+      for (const o of sim.players) {
+        if (o !== p && o.item === 'catapult' && dist(o.pos, pg.pos) < d - 2) score += 4; // someone closer is on it
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = pg;
+      }
+    }
+    return best;
+  }
+
+  /** A spot on open ground, 8 to 13 m from a perched pigeon, with a clear shot at it. */
+  private standFor(pg: Pigeon): Vec2 | null {
+    const sim = this.sim;
+    const p = this.player;
+    if (this.stand && this.stand.pigeon === pg.id && dist(this.stand.from, pg.pos) < 0.1) return this.stand.at;
+    let best: Vec2 | null = null;
+    let bestD = Infinity;
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2;
+      const r = k % 2 ? SHOOT_NEAR + 1 : SHOOT_FAR - 1;
+      const c = add(pg.pos, v(Math.sin(ang) * r, Math.cos(ang) * r));
+      if (this.nav.isBlocked(c) || sim.world.obstaclesNear(c, 1).length > 0 || !sim.clearShot(c, pg.pos)) continue;
+      const d = dist(p.pos, c);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    this.stand = best ? { pigeon: pg.id, at: best, from: { ...pg.pos } } : null;
+    return best;
+  }
+
+  /** No pigeon in sight: walk among the shoot's trees, looking up. */
+  private scout(input: PlayerInput, g: ShootGame) {
+    const sim = this.sim;
+    const p = this.player;
+    const trees = sim.world.trees;
+    if (this.scoutTree === null || !g.trees.includes(this.scoutTree) || dist(p.pos, trees[this.scoutTree].pos) < 9) {
+      this.scoutTree = this.rng.pick(g.trees);
+    }
+    const t = trees[this.scoutTree].pos;
+    // Head for a point some way short of the tree, so walking up does not flush what sits in it.
+    const goal = add(t, scale(norm(sub(p.pos, t)), 8));
+    this.moveTo(input, goal, false);
   }
 
   // ---- quests, fighting and reviving ----------------------------------------
@@ -550,9 +754,14 @@ export class BotBrain {
     const d = bestD;
     this.moveTo(input, best.pos, d > 6 && p.stamina > 1);
     input.face = heading(sub(best.pos, p.pos));
-    if (d < BASH_RANGE + PLAYER_RADIUS - 0.1 && sim.time >= p.readyAt && !p.action) {
-      input.use = true;
+    // Close in behind a raised shield: slower, but safe, and it disarms on contact.
+    if (d < ANGEL_SHIELD_UP_RANGE) {
       input.aim = input.face;
+      if (sim.isBlocking(p)) input.hold = true;
+      else if (sim.time >= p.readyAt && !p.action) {
+        input.use = true;
+        input.hold = true;
+      }
     }
   }
 
@@ -662,7 +871,7 @@ export class BotBrain {
   private chooseTarget(): { id: number; pos: Vec2 } | null {
     const sim = this.sim;
     const p = this.player;
-    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(o.pos.x - p.pos.x) < 30 && Math.abs(o.pos.z - p.pos.z) < 30);
+    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(wrapDelta(o.pos.x - p.pos.x)) < 30 && Math.abs(wrapDelta(o.pos.z - p.pos.z)) < 30);
     let best: { id: number; pos: Vec2 } | null = null;
     let bestScore = Infinity;
     for (const [id, pos] of this.known) {
@@ -805,6 +1014,10 @@ export class AIDirector {
       const g = b.goal;
       if (b.player.ghost) {
         if (b.reviveTarget !== null) goalOf.set(b.player.id, `r${b.reviveTarget}`);
+
+      } else if (b.player.item === 'catapult') {
+        const r = sim.rangeOf(b.player);
+        if (r) goalOf.set(b.player.id, `s${r.arena.id}`);
       } else if (g) goalOf.set(b.player.id, goalKey(g));
     }
     for (const p of sim.players) {
@@ -819,6 +1032,8 @@ export class AIDirector {
       if (h) bump(`h${h.arena.id}`);
       const f = sim.fieldOf(p);
       if (f) bump(`b${f.arena.id}`);
+      const r = sim.ranges.find((x) => dist(p.pos, x.arena.center) < x.arena.radius + 6);
+      if (r) bump(`s${r.arena.id}`);
     }
     this.crowdCounts = c;
   }

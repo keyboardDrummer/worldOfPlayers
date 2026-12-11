@@ -1,11 +1,15 @@
-import { angleDiff, dist, heading, sub } from './sim/math';
+
+import { angleDiff, dist, heading, sub, wrapDelta } from './sim/math';
 import {
   CLAIM_RANGE,
   GameResult,
   MAX_STREAK_MULTIPLIER,
   PRESTIGE_PER_FLOWER,
+  PRESTIGE_PER_FLYING_PIGEON,
   PRESTIGE_PER_PASS,
+  PRESTIGE_PER_PIGEON,
   Player,
+  ShootGame,
   Sim,
   TotemKind,
   ballMultiplier,
@@ -18,7 +22,14 @@ import { WorldView, escapeHtml } from './render/view';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const TOTEM_COLORS: Record<TotemKind, string> = { devil: '#ff3b30', angel: '#ffd54a', revive: '#5ff0ff' };
-const KEEPUP_COLORS = { free: '#4fc3f7', rally: '#ffa726', rest: '#bbbbbb' };
+const KEEPUP_COLORS = { free: '#b388ff', rally: '#ff4fd8', rest: '#bbbbbb' };
+const SHOOT_FREE = '#6ab7ff';
+const SHOOT_RUNNING = '#ff9f40';
+const pigeonsLeft = (sim: Sim, g: ShootGame) =>
+  g.pigeonIds.filter((id) => {
+    const pg = sim.pigeon(id);
+    return !!pg && (pg.state === 'perched' || (pg.state === 'flying' && !pg.leaving));
+  }).length;
 const fmt = (s: number) => {
   const t = Math.max(0, Math.ceil(s));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -93,6 +104,8 @@ export class Hud {
     // Status line: ghost, quest, hunt, or where to go.
     const spot = sim.huntOf(me);
     const g = spot?.game;
+    const range = sim.rangeOf(me);
+    const sg = range?.game;
     const q = me.quest;
     if (me.ghost) {
       const t = this.nearestTotem('revive');
@@ -105,6 +118,16 @@ export class Hud {
         q.kind === 'devil'
           ? `<b class="devil">Devil quest</b> · ${left} · ${q.count} kill${q.count === 1 ? '' : 's'} · <kbd>F</kbd>/click: ${me.item === 'bow' ? 'shoot' : 'swing'}`
           : `<b class="angel">Angel quest</b> · ${left} · ${q.count} disarmed · <kbd>F</kbd>/click: shield up`;
+    } else if (sg && range) {
+      this.status.innerHTML =
+        `<b class="shoot">Pigeon shoot</b> · ${fmt(sg.timeLeft)} · ${pigeonsLeft(sim, sg)} pigeons left` +
+        ` · you hit <b>${sg.hits[me.id] ?? 0}</b>` +
+        (me.item === 'catapult'
+          ? ' · <kbd>F</kbd>/click: sling · look up to aim into the trees'
+          : me.item
+            ? ''
+            : ' · borrow a catapult at the marker stone') +
+        (sg.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - sg.emptyTime)}</span>` : '');
     } else if (g && spot) {
       const remaining = g.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
       this.status.innerHTML =
@@ -133,7 +156,15 @@ export class Hud {
       const running = sim.nearestHunt(me.pos, (h) => !!h.game);
       const free = sim.nearestHunt(me.pos, (h) => !h.game && sim.time >= h.freeAt);
       const near = sim.nearestHunt(me.pos)!;
-      if (near && !near.game && dist(me.pos, near.arena.center) < near.arena.radius) {
+      const nearRange = sim.nearestRange(me.pos);
+      const runningShoot = sim.nearestRange(me.pos, (r) => !!r.game);
+      const freeShoot = sim.nearestRange(me.pos, (r) => !r.game && sim.time >= r.freeAt);
+      if (nearRange && !nearRange.game && dist(me.pos, nearRange.arena.center) < nearRange.arena.radius) {
+        this.status.innerHTML =
+          sim.time < nearRange.freeAt
+            ? 'A new pigeon shoot is getting ready…'
+            : 'This pigeon shoot is <b>free</b>. Start it at the marker stone in the middle.';
+      } else if (near && !near.game && dist(me.pos, near.arena.center) < near.arena.radius) {
         this.status.innerHTML =
           sim.time < near.freeAt
             ? 'A new flower hunt is getting ready…'
@@ -143,10 +174,14 @@ export class Hud {
         if (running) parts.push(`a hunt is <b>running</b> ${this.where(running.arena.center)}`);
         if (free) parts.push(`a hunt is <b>free</b> ${this.where(free.arena.center)}`);
         const rally = this.nearestField(true);
-        if (rally) parts.push(`a keep-up rally is on ${this.where(rally.arena.center)}`);
-        this.status.innerHTML = parts.length
-          ? 'Flower hunts: ' + parts.join(', ') + '. Follow the light beams.'
-          : 'New flower hunts are getting ready…';
+        const shoots: string[] = [];
+        if (runningShoot) shoots.push(`<b>running</b> ${this.where(runningShoot.arena.center)}`);
+        else if (freeShoot) shoots.push(`<b>free</b> ${this.where(freeShoot.arena.center)}`);
+        this.status.innerHTML =
+          (parts.length ? 'Flower hunts: ' + parts.join(', ') + '. ' : 'New flower hunts are getting ready… ') +
+          (shoots.length ? `<span class="shoot">Pigeon shoot</span>: ${shoots[0]}. ` : '') +
+          (rally ? `<span class="keepup">Keep-up</span>: a rally is on ${this.where(rally.arena.center)}. ` : '') +
+          'Follow the light beams.';
       }
     }
 
@@ -165,6 +200,10 @@ export class Hud {
     else if (me.ghost) prompt = '';
     else if (sim.servable(me)) prompt = 'Press <kbd>E</kbd> to serve the ball toward where you look';
     else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
+    else if (sim.rangeMarker(me))
+      prompt = sim.rangeMarker(me)!.game
+        ? 'Press <kbd>E</kbd> to borrow a catapult'
+        : 'Press <kbd>E</kbd> to start a pigeon shoot here: a catapult and 75 seconds to hit pigeons in the trees';
     else if (me.pickTarget !== null) prompt = 'Picking…';
     else if (sim.growingFlowers().some((f) => sim.canSee(me, f) && dist(f.pos, me.pos) <= 1.6))
       prompt = 'Hold <kbd>E</kbd> to pick';
@@ -173,7 +212,10 @@ export class Hud {
         (o) => o !== me && !o.ghost && (o.item === 'sword' || o.item === 'bow') && dist(o.pos, me.pos) < 18,
       );
       if (threat) prompt = `<span class="warn">Careful: ${escapeHtml(threat.name)} has a ${threat.item} nearby</span>`;
-      else if (sim.hunts.some((h) => !h.game && dist(me.pos, h.arena.center) < CLAIM_RANGE + 4))
+      else if (
+        sim.hunts.some((h) => !h.game && dist(me.pos, h.arena.center) < CLAIM_RANGE + 4) ||
+        sim.ranges.some((r) => dist(me.pos, r.arena.center) < CLAIM_RANGE + 4)
+      )
         prompt = 'Walk up to the marker stone';
     }
     this.prompt.innerHTML = prompt;
@@ -183,7 +225,7 @@ export class Hud {
     for (const e of sim.events) {
       if (e.seq <= this.lastEventSeq) continue;
       this.lastEventSeq = e.seq;
-      if (e.type === 'swing' || e.type === 'shoot' || e.type === 'draw') continue; // heard, not listed
+      if (e.type === 'swing' || e.type === 'shoot' || e.type === 'draw' || e.type === 'sling' || e.type === 'flush') continue; // heard, not listed
       const div = document.createElement('div');
       div.className = `ev ${e.kind}` + (e.involves.includes(me.id) ? ' mine' : '');
       div.textContent = e.text;
@@ -225,7 +267,8 @@ export class Hud {
     const c = this.bigMap;
     const size = Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.9 * Math.min(2, window.devicePixelRatio || 1));
     if (c.width !== size) c.width = c.height = size;
-    this.drawMap(c, 0, 0, this.sim.world.halfSize, 1.8 * (size / 900));
+    // Centered on you: the map wraps around, so there is no fixed middle.
+    this.drawMap(c, this.me.pos.x, this.me.pos.z, this.sim.world.halfSize, 1.8 * (size / 900));
   }
 
   private where(c: Vec2) {
@@ -261,8 +304,15 @@ export class Hud {
   }
 
   private showResult(r: GameResult) {
+    const pigeons = r.sport === 'pigeons';
     const reason =
-      r.reason === 'abandoned' ? 'Everyone left the area.' : r.reason === 'cleared' ? 'Every flower is gone.' : "Time's up.";
+      r.reason === 'abandoned'
+        ? 'Everyone left the area.'
+        : r.reason === 'cleared'
+          ? pigeons
+            ? 'No pigeons left.'
+            : 'Every flower is gone.'
+          : "Time's up.";
     const mine = r.picks[this.me.id] ?? 0;
     const ranking = Object.entries(r.picks)
       .sort((a, b) => b[1] - a[1])
@@ -274,8 +324,12 @@ export class Hud {
       .join('');
     this.result.innerHTML =
       '<button class="close" title="Close (X)">×</button>' +
-      `<h2>Flower hunt over</h2><p class="why">${reason}</p>` +
-      `<p>You picked <b>${mine}</b> of ${r.picked}${r.trampled ? ` (${r.trampled} trampled)` : ''} · <span class="big">+${mine * PRESTIGE_PER_FLOWER}</span></p>` +
+      (pigeons
+        ? `<h2>Pigeon shoot over</h2><p class="why">${reason}</p>` +
+          `<p>You hit <b>${mine}</b> of ${r.picked}${r.trampled ? ` (${r.trampled} flew off)` : ''} · <span class="big">+${r.earned?.[this.me.id] ?? 0}</span></p>` +
+          `<p class="small">${PRESTIGE_PER_PIGEON} Prestige for a pigeon in a tree, ${PRESTIGE_PER_FLYING_PIGEON} for one in flight.</p>`
+        : `<h2>Flower hunt over</h2><p class="why">${reason}</p>` +
+          `<p>You picked <b>${mine}</b> of ${r.picked}${r.trampled ? ` (${r.trampled} trampled)` : ''} · <span class="big">+${mine * PRESTIGE_PER_FLOWER}</span></p>`) +
       (ranking ? `<ol class="ranking">${ranking}</ol>` : '');
     this.result.style.display = 'block';
     this.result.querySelector('.close')!.addEventListener('click', () => this.closeResult());
@@ -349,12 +403,17 @@ export class Hud {
     const me = this.me;
     const size = c.width;
     const s = size / (range * 2);
-    const tx = (x: number) => size / 2 + (x - cx) * s;
-    const tz = (z: number) => size / 2 + (z - cz) * s;
+    // The short way from the center, also across the edges of the wrap-around map.
+    const tx = (x: number) => size / 2 + wrapDelta(x - cx) * s;
+    const tz = (z: number) => size / 2 + wrapDelta(z - cz) * s;
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle = '#1d2a16';
     ctx.fillRect(0, 0, size, size);
-    ctx.drawImage(this.terrain(), cx - range + w.halfSize, cz - range + w.halfSize, range * 2, range * 2, 0, 0, size, size);
+    // The terrain image repeats in every direction, like the map itself.
+    const pattern = ctx.createPattern(this.terrain(), 'repeat')!;
+    pattern.setTransform(new DOMMatrix().translateSelf(size / 2 - (cx + w.halfSize) * s, size / 2 - (cz + w.halfSize) * s).scaleSelf(s, s));
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, 0, size, size);
 
     // Hunt areas.
     for (const h of sim.hunts) {
@@ -367,6 +426,28 @@ export class Hud {
       ctx.stroke();
       ctx.fillStyle = col;
       ctx.fillRect(tx(a.center.x) - 3 * k, tz(a.center.z) - 3 * k, 6 * k, 6 * k);
+    }
+    // Pigeon shoot areas.
+    for (const r of sim.ranges) {
+      const a = r.arena;
+      const col = r.game ? SHOOT_RUNNING : sim.time < r.freeAt ? '#bbbbbb' : SHOOT_FREE;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2 * k;
+      ctx.setLineDash([6 * k, 4 * k]);
+      ctx.beginPath();
+      ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(tx(a.center.x), tz(a.center.z), 3.5 * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Pigeons you can see.
+    ctx.fillStyle = '#e8edf3';
+    for (const pg of sim.pigeons) {
+      if ((pg.state !== 'perched' && pg.state !== 'flying') || !sim.canSeePigeon(me, pg)) continue;
+      ctx.fillRect(tx(pg.pos.x) - 1.5 * k, tz(pg.pos.z) - 1.5 * k, 3 * k, 3 * k);
     }
     // Keep-up fields: a round post mark, and the ball when one is in the air.
     for (const f of sim.fields) {
@@ -442,8 +523,8 @@ export class Hud {
     const goalHunt = me.ghost ? undefined : (sim.nearestHunt(me.pos, (h) => !!h.game) ?? sim.nearestHunt(me.pos));
     const goal = goalTotem ? goalTotem.pos : goalHunt?.arena.center;
     const goalColor = goalTotem ? TOTEM_COLORS.revive : goalHunt?.game ? '#ff5fa2' : '#55cc55';
-    const dx = goal ? goal.x - cx : 0;
-    const dz = goal ? goal.z - cz : 0;
+    const dx = goal ? wrapDelta(goal.x - cx) : 0;
+    const dz = goal ? wrapDelta(goal.z - cz) : 0;
     const d = Math.hypot(dx, dz);
     if (goal && d > range - 4) {
       const ex = size / 2 + (dx / d) * (size / 2 - 10);

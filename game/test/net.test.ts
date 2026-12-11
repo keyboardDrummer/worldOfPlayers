@@ -15,6 +15,11 @@ describe('multiplayer snapshots', () => {
     me.pos = { ...c, x: c.x + 1 };
     me.input = { ...emptyInput(), interact: true };
     host.step(1 / 60);
+    // A pigeon shoot runs too.
+    const shooter = host.addPlayer({ name: 'S', color: 0, skills: { sight: 4, sixthSense: 4, running: 4 }, pos: { ...host.ranges[0].arena.center } });
+    shooter.input = { ...emptyInput(), interact: true };
+    host.step(1 / 60);
+    shooter.input = emptyInput();
     for (let i = 0; i < 600; i++) {
       ai.update(1 / 60);
       host.step(1 / 60);
@@ -31,6 +36,10 @@ describe('multiplayer snapshots', () => {
     expect(mirror.players.map((p) => [p.id, p.name, p.prestige])).toEqual(host.players.map((p) => [p.id, p.name, p.prestige]));
     expect(mirror.players[1].pos.x).toBeCloseTo(host.players[1].pos.x, 3);
     expect(mirror.flowers.length).toBe(host.flowers.length);
+    expect(mirror.ranges.map((r) => r.arena)).toEqual(host.ranges.map((r) => r.arena));
+    expect(mirror.ranges[0].game?.startedBy).toBe(shooter.id);
+    expect(mirror.pigeons.length).toBe(host.pigeons.length);
+    expect(mirror.pigeons.length).toBeGreaterThan(0);
     expect(mirror.events.at(-1)?.seq).toBe(host.events.at(-1)?.seq);
     // The same world is generated from the seed.
     expect(mirror.world.terrainAt(10, 20)).toBe(host.world.terrainAt(10, 20));

@@ -27,7 +27,11 @@ export type Sfx =
   | 'gasp'
   | 'bounce'
   | 'catch'
-  | 'drop';
+  | 'drop'
+  | 'sling'
+  | 'pigeonHit'
+  | 'thud'
+  | 'flap';
 
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
@@ -396,6 +400,32 @@ export class Music {
         // A dull thud on the grass and a falling sigh.
         this.noiseHit(t, 0.3, 0.15, 'lowpass', 400, this.sfxBus);
         [67, 64, 60].forEach((n, i) => tone(n, 0.1 + i * 0.1, 0.3, 'sine', 0.08));
+        break;
+      case 'sling': {
+        // The rubber snaps forward, then the stone whirs off.
+        const g = this.env(t, 0.002, 0.25, 0.12, this.sfxBus);
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(700, t);
+        o.frequency.exponentialRampToValueAtTime(180, t + 0.1);
+        o.connect(g);
+        o.start(t);
+        o.stop(t + 0.15);
+        this.noiseHit(t + 0.01, 0.08, 0.2, 'bandpass', 2500, this.sfxBus);
+        break;
+      }
+      case 'thud':
+        this.noiseHit(t, 0.3, 0.08, 'lowpass', 700, this.sfxBus);
+        break;
+      case 'pigeonHit':
+        // A soft thud, a puff of feathers and a happy little chime.
+        this.noiseHit(t, 0.35, 0.08, 'lowpass', 700, this.sfxBus);
+        this.noiseHit(t + 0.03, 0.12, 0.25, 'highpass', 5000, this.sfxBus);
+        [84, 88, 91].forEach((n, i) => tone(n, 0.06 + i * 0.06, 0.3, 'triangle', 0.14));
+        break;
+      case 'flap':
+        // Wings clapping as pigeons take off.
+        for (let k = 0; k < 7; k++) this.noiseHit(t + k * 0.065, 0.16 * (1 - k / 9), 0.05, 'bandpass', 1100 + k * 60, this.sfxBus);
         break;
     }
   }
