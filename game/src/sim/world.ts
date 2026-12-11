@@ -1,4 +1,4 @@
-import { Rng, Vec2, add, dist, fromHeading, norm, scale, setWrapPeriod, sub, v, wrap, wrapCoord, wrapPeriod } from './math';
+import { Rng, Vec2, add, dist, fromHeading, norm, scale, setWrapPeriod, sub, v, wrap, wrapCoord, wrapDelta, wrapPeriod } from './math';
 
 /**
  * A procedurally generated landscape: rolling hills, streams with bridges,
@@ -430,6 +430,45 @@ export class World {
       return { id, center: c, radius };
     }
     return null;
+  }
+
+  /**
+   * A good spot for a pigeon shoot: dry, not too steep, open enough to walk and
+   * aim, with enough trees for the pigeons to sit in.
+   */
+  findShootSite(rng: Rng, near: Vec2, minDist: number, maxDist: number, id: number): Arena | null {
+    for (let attempt = 0; attempt < 600; attempt++) {
+      const c = wrap(add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(minDist, maxDist))));
+      const radius = rng.range(34, 42);
+      if (this.streamDistAt(c) < radius * 0.4) continue;
+      if (this.obstaclesNear(c, 3).length > 0 || this.blocked(c)) continue; // room for the marker stone
+      const trees = this.treesNear(c, radius - 2);
+      if (trees.length < 14 || trees.length > 140) continue;
+      if (this.obstaclesNear(c, radius).length > 200) continue;
+      return { id, center: c, radius };
+    }
+    return null;
+  }
+
+  /** Trees whose trunks stand within r of p. */
+  treesNear(p: Vec2, r: number): Tree[] {
+    return this.trees.filter(
+      (t) => Math.abs(wrapDelta(t.pos.x - p.x)) <= r && Math.abs(wrapDelta(t.pos.z - p.z)) <= r && dist(t.pos, p) <= r,
+    );
+  }
+
+  /**
+   * A spot on top of a tree's crown, matching how the renderer draws trees: a crown
+   * of radius r (squashed to 0.85 r high) above a trunk of 0.45 of the tree's height.
+   * Pigeons sit near the top, so they can be seen from every side (from a little
+   * way off: right below, the crown hides them). The angle picks the side.
+   */
+  perchSpot(t: Tree, angle: number): { pos: Vec2; y: number } {
+    const ground = this.terrainAt(t.pos.x, t.pos.z) - 0.1;
+    const r = t.blossom ? t.height * 0.42 : t.height * 0.38;
+    const cy = ground + t.height * 0.45 + r * 0.7;
+    const out = 0.25;
+    return { pos: add(t.pos, scale(fromHeading(angle), out * r)), y: cy + r * 0.85 * Math.sqrt(1 - out * out) + 0.15 };
   }
 
   /** A dry, unobstructed point between rMin and rMax from c. */
