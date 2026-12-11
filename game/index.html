@@ -18,6 +18,7 @@
           and hit the pigeons sitting in the trees, without scaring them off. After every game that spot moves somewhere else. Beware of
           the red <b>devil totems</b>: they give a sword or a bow and a quest to hunt players. The golden <b>angel totems</b>
           give a shield to stop them. Anyone who is hit becomes a ghost until they reach a cyan <b>revival totem</b>.
+          Ghosts can also visit the violet <b>shops</b>, invisible to the living, to spend the coins they earned with their Prestige on clothes.
         </p>
         <label>Name <input id="name" value="Remy" maxlength="16" /></label>
         <h3>Skills <small><span id="points-left"></span> of 12 points left</small></h3>
@@ -45,13 +46,15 @@
       <div id="feed"></div>
       <div id="board"></div>
       <canvas id="minimap" width="180" height="180"></canvas>
-      <div id="bigmap-wrap"><canvas id="bigmap"></canvas><div class="bigmap-legend"><span class="lg hunt">flower spot</span><span class="lg shoot">pigeon shoot</span><span class="lg keepup">keep-up field</span><span class="lg devil">devil totem</span><span class="lg angel">angel totem</span><span class="lg revive">revival totem</span></div></div>
+      <div id="bigmap-wrap"><canvas id="bigmap"></canvas><div class="bigmap-legend"><span class="lg hunt">flower spot</span><span class="lg shoot">pigeon shoot</span><span class="lg keepup">keep-up field</span><span class="lg devil">devil totem</span><span class="lg angel">angel totem</span><span class="lg revive">revival totem</span><span class="lg shop">shop (ghosts only)</span></div></div>
       <div id="meters">
         <div class="meter"><span>Stamina (Shift)</span><div class="bar"><div id="stamina-fill"></div></div></div>
         <div class="meter"><span id="sense-label">Sixth sense</span><div class="bar"><div id="sense-fill"></div></div></div>
+        <div class="meter" id="coins"></div>
         <div class="meter small" id="sound"></div>
       </div>
       <div id="result"></div>
+      <div id="shop"></div>
       <div id="invite">
         <button id="invite-btn">Invite friends</button>
         <div id="invite-out"></div>
@@ -75,6 +78,7 @@
           <li><b>Devil totem</b> (red): press <kbd>E</kbd> for a sword or a bow and 60 seconds to hunt players, 40 Prestige per kill. <kbd>F</kbd> or click attacks where you look. A sword is raised before it strikes; press again right after a strike to chain a backhand and an overhead finisher. A bow takes a second to draw, and its arrow arcs down at whoever is closest to your aim.</li>
           <li><b>Angel totem</b> (gold): press <kbd>E</kbd> for a shield, extra speed and 60 seconds to disarm the armed, 60 Prestige each. <kbd>F</kbd> or click raises it for a moment: block a swing as it comes down (too early and you are hit), stop arrows, or raise it right into someone armed. Hold <kbd>F</kbd> or the mouse button to keep it up, at normal walking speed instead of your angel speed.</li>
           <li>Anyone hit by a sword or an arrow becomes a <b>ghost</b>. Walk to a <b>revival totem</b> (cyan) and press <kbd>E</kbd> to come back. Each one moves after it is used.</li>
+          <li><b>Shops</b>: every Prestige point you earn also pays a coin. Only ghosts can see the shops (violet light): walk up to one to buy hats, glasses, scarves, capes, wings and shoes. They are only for looks. Prices double with each ★, and every item you own makes the next one dearer. Your coins and clothes are kept in this browser for your next game.</li>
           <li><kbd>M</kbd> turns the music on or off.</li>
         </ul>
         <p class="small">Press <kbd>H</kbd> to close.</p>

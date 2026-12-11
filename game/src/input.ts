@@ -7,6 +7,8 @@ export class HumanInput {
   private keys = new Set<string>();
   private pressed = new Set<string>();
   enabled = false;
+  /** A shop click waiting to be sent with the next input: buy an item, or put one on or off. */
+  private shopAction: { buy?: string; wear?: string } = {};
 
   constructor(readonly view: WorldView) {
     window.addEventListener('keydown', (e) => {
@@ -60,6 +62,14 @@ export class HumanInput {
     );
   }
 
+  buy(id: string) {
+    this.shopAction.buy = id;
+  }
+
+  wear(id: string) {
+    this.shopAction.wear = id;
+  }
+
   isDown(code: string) {
     return this.keys.has(code);
   }
@@ -90,7 +100,10 @@ export class HumanInput {
       mx /= l;
       mz /= l;
     }
+    const shop = this.shopAction;
+    this.shopAction = {};
     return {
+      ...shop,
       move: v(mx, mz),
       sprint: k('ShiftLeft') || k('ShiftRight'),
       interact: k('KeyE'),

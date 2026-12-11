@@ -13,12 +13,14 @@ import {
   Player,
   PlayerInput,
   ShootSpot,
+  Shop,
   Sim,
   SimEvent,
   Totem,
   emptyInput,
 } from './sim/sim';
 import { Skills, isValidBuild } from './sim/skills';
+import { Wardrobe, sanitizeWardrobe } from './sim/cosmetics';
 
 /**
  * Multiplayer, hosted in a browser.
@@ -42,7 +44,7 @@ const GUEST_COLORS = [0xf06292, 0x4dd0e1, 0xaed581, 0xba68c8, 0xff8a65, 0x90a4ae
 
 // ---- messages ------------------------------------------------------------------
 
-type GuestMessage = { t: 'hello'; name: string; skills: Skills } | { t: 'input'; input: PlayerInput };
+type GuestMessage = { t: 'hello'; name: string; skills: Skills; wardrobe?: Wardrobe } | { t: 'input'; input: PlayerInput };
 
 interface PlayerState extends Omit<Player, 'input' | 'stats'> {
   stats: Player['stats'];
@@ -56,6 +58,7 @@ interface Snapshot {
   ranges: ShootSpot[];
   pigeons: Pigeon[];
   totems: Totem[];
+  shops: Shop[];
   arrows: Arrow[];
   players: PlayerState[];
   flowers: Flower[];
@@ -185,6 +188,8 @@ export class Host {
         skills,
         isHuman: true,
         pos: this.spawnNear(),
+        // The guest's coins and clothes from earlier games. Trusted, like everything a guest sends in this prototype.
+        wardrobe: sanitizeWardrobe(msg.wardrobe),
       });
       this.sim.log('join', `${name} joined the game`, 'info', [p.id]);
       this.guests.set(conn, p.id);
@@ -205,6 +210,8 @@ export class Host {
         use: p.input.use || !!i?.use,
         jump: !!p.input.jump || !!i?.jump,
         hold: !!i?.hold,
+        buy: p.input.buy ?? (typeof i?.buy === 'string' ? i.buy : undefined),
+        wear: p.input.wear ?? (typeof i?.wear === 'string' ? i.wear : undefined),
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
         ...(typeof i?.face === 'number' && Number.isFinite(i.face) ? { face: i.face } : {}),
@@ -244,6 +251,7 @@ export function makeSnapshot(sim: Sim): Snapshot {
     ranges: sim.ranges,
     pigeons: sim.pigeons,
     totems: sim.totems,
+    shops: sim.shops,
     arrows: sim.arrows,
     players: sim.players.map(({ input: _input, ...rest }) => rest),
     flowers: sim.flowers,
@@ -266,7 +274,7 @@ export class Guest {
   onLost: (why: string) => void = () => {};
 
   /** Connects and introduces the player. Resolves with the world seed and the player's id. */
-  join(code: string, name: string, skills: Skills): Promise<{ worldSeed: number; id: number }> {
+  join(code: string, name: string, skills: Skills, wardrobe?: Wardrobe): Promise<{ worldSeed: number; id: number }> {
     return new Promise((resolve, reject) => {
       const peer = new Peer(peerOptions());
       this.peer = peer;
@@ -287,7 +295,7 @@ export class Guest {
       peer.on('open', () => {
         const conn = peer.connect(ID_PREFIX + code, { reliable: true, serialization: 'json' });
         this.conn = conn;
-        conn.on('open', () => conn.send({ t: 'hello', name, skills } satisfies GuestMessage));
+        conn.on('open', () => conn.send({ t: 'hello', name, skills, wardrobe } satisfies GuestMessage));
         conn.on('data', (raw) => {
           const msg = raw as HostMessage;
           if (msg.t === 'welcome') {
@@ -315,6 +323,7 @@ export class Guest {
     sim.ranges.splice(0, sim.ranges.length, ...(s.ranges ?? []));
     sim.pigeons.splice(0, sim.pigeons.length, ...(s.pigeons ?? []));
     sim.totems.splice(0, sim.totems.length, ...s.totems);
+    sim.shops.splice(0, sim.shops.length, ...(s.shops ?? []));
     sim.arrows.splice(0, sim.arrows.length, ...s.arrows);
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);
     const ids = new Set(s.players.map((p) => p.id));

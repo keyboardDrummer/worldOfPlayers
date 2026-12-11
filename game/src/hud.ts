@@ -17,12 +17,13 @@ import {
 } from './sim/sim';
 import { Vec2 } from './sim/math';
 import { senseCooldown, staminaMax } from './sim/skills';
-import { WorldView, escapeHtml } from './render/view';
+import { SHOP_COLOR, WorldView, escapeHtml } from './render/view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const TOTEM_COLORS: Record<TotemKind, string> = { devil: '#ff3b30', angel: '#ffd54a', revive: '#5ff0ff' };
 const KEEPUP_COLORS = { free: '#b388ff', rally: '#ff4fd8', rest: '#bbbbbb' };
+const SHOP = hex(SHOP_COLOR);
 const SHOOT_FREE = '#6ab7ff';
 const SHOOT_RUNNING = '#ff9f40';
 const pigeonsLeft = (sim: Sim, g: ShootGame) =>
@@ -42,6 +43,8 @@ export class Hud {
   private stamina = $<HTMLDivElement>('stamina-fill');
   private sense = $<HTMLDivElement>('sense-fill');
   private senseLabel = $('sense-label');
+  private coins = $('coins');
+  private coinsHtml = '';
   private compass = $('compass');
   private feed = $('feed');
   private board = $('board');
@@ -83,6 +86,8 @@ export class Hud {
     const cd = senseCooldown(me.skills);
     this.sense.style.width = `${(1 - me.senseCooldown / cd) * 100}%`;
     this.senseLabel.textContent = me.senseCooldown > 0 ? `Sixth sense ${Math.ceil(me.senseCooldown)}s` : 'Sixth sense ready (Q)';
+    const coins = `<span class="coin">◉</span> <b>${me.coins}</b> coins <small>· spend them at the shops when you are a ghost</small>`;
+    if (coins !== this.coinsHtml) this.coins.innerHTML = this.coinsHtml = coins;
 
     // Compass arrow toward a sensed flower.
     const sensed = me.sense && me.sense.flowerId !== null ? sim.flower(me.sense.flowerId) : undefined;
@@ -109,9 +114,13 @@ export class Hud {
     const q = me.quest;
     if (me.ghost) {
       const t = this.nearestTotem('revive');
+      const shop = this.nearestShop();
       this.status.innerHTML =
         '<b>You are a ghost.</b> Walk to a <span class="revive">revival totem</span> (cyan light) and press <kbd>E</kbd> to come back' +
-        (t ? ` · nearest ${Math.round(dist(me.pos, t.pos))} m ${compassDir(me.pos, t.pos)}` : ' · one will appear soon');
+        (t ? ` · nearest ${Math.round(dist(me.pos, t.pos))} m ${compassDir(me.pos, t.pos)}` : ' · one will appear soon') +
+        (shop
+          ? `<br>Only ghosts see the <span class="shop">shops</span> (violet light): clothes for your coins · nearest ${Math.round(dist(me.pos, shop.pos))} m ${compassDir(me.pos, shop.pos)}`
+          : '');
     } else if (q) {
       const left = fmt(q.until - sim.time);
       this.status.innerHTML =
@@ -290,6 +299,19 @@ export class Hud {
       if (d < bestD) {
         bestD = d;
         best = f;
+      }
+    }
+    return best;
+  }
+
+  private nearestShop() {
+    let best;
+    let bestD = Infinity;
+    for (const s of this.sim.shops) {
+      const d = dist(this.me.pos, s.pos);
+      if (d < bestD) {
+        bestD = d;
+        best = s;
       }
     }
     return best;
@@ -491,6 +513,22 @@ export class Hud {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
+    // Shops, for ghosts only: a violet square with a gold dot.
+    if (me.ghost) {
+      for (const shop of sim.shops) {
+        const x = tx(shop.pos.x);
+        const z = tz(shop.pos.z);
+        ctx.fillStyle = SHOP;
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = k;
+        ctx.fillRect(x - 5 * k, z - 5 * k, 10 * k, 10 * k);
+        ctx.strokeRect(x - 5 * k, z - 5 * k, 10 * k, 10 * k);
+        ctx.fillStyle = '#ffcc33';
+        ctx.beginPath();
+        ctx.arc(x, z, 2.2 * k, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     for (const f of sim.growingFlowers()) {

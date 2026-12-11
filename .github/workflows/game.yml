@@ -2,6 +2,7 @@ name: Flower hunt
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths: ['game/**', '.github/workflows/game.yml']
   push:
     branches: [main]
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,23 +37,109 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
-        with:
-          path: game/dist
 
-  # Publishes the game to GitHub Pages from main. Needs Pages turned on with
-  # "GitHub Actions" as the source (repository Settings > Pages).
-  deploy:
+  # Only main may deploy to GitHub Pages, so a pull request asks main to
+  # republish the site. The site includes a preview of every open pull request
+  # (see the site job). Closing a pull request republishes it without that one.
+  # Pull requests from forks get no preview: their code is not run on main.
+  request-preview:
+    needs: test
+    if: >-
+      always() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action == 'closed' || needs.test.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run game.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  # Builds the site: the game from main at the root, and each open pull request
+  # from this repository under pr/<number>/.
+  site:
     if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-site
+      cancel-in-progress: true
+    outputs:
+      prs: ${{ steps.build.outputs.prs }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: build
+        env:
+          TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          build() { # branch, output folder
+            rm -rf src \
+              && git clone -q --depth 1 --branch "$1" "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" src \
+              && (cd src/game && npm ci --no-audit --no-fund && npm run build) \
+              && mkdir -p "$2" && cp -R src/game/dist/. "$2"
+          }
+          build main site
+          gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.repo.full_name == \"${GITHUB_REPOSITORY}\") | \"\(.number) \(.head.ref)\"" > prs.txt
+          built=""
+          while read -r number ref; do
+            if build "$ref" "site/pr/$number"; then
+              built="$built $number"
+            else
+              echo "::warning::Could not build a preview of pull request #$number"
+            fi
+          done < prs.txt
+          echo "prs=${built# }" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  # Publishes the site to GitHub Pages. Needs Pages turned on with
+  # "GitHub Actions" as the source (repository Settings > Pages).
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
     permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Puts the preview link on each pull request, once.
+  preview-links:
+    needs: [site, deploy]
+    if: needs.site.outputs.prs != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PRS: ${{ needs.site.outputs.prs }}
+          URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          for number in $PRS; do
+            marker="<!-- pr-preview -->"
+            if gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/comments?per_page=100" --jq '.[].body' | grep -qF "$marker"; then
+              continue
+            fi
+            gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body "🎮 **Try this pull request:** ${URL}pr/${number}/
+
+          The preview is rebuilt a few minutes after each push, and removed when the pull request is closed.
+          ${marker}"
+          done

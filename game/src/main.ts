@@ -2,6 +2,8 @@ import './style.css';
 import * as THREE from 'three';
 import { Music, Sfx } from './audio';
 import { Hud } from './hud';
+import { ShopPanel } from './shop';
+import { loadWardrobe, saveWardrobe } from './wardrobe';
 import { HumanInput } from './input';
 import { Guest, Host, joinCode } from './net';
 import { WorldView, escapeHtml } from './render/view';
@@ -86,7 +88,7 @@ $('start').addEventListener('click', async () => {
   const name = ($<HTMLInputElement>('name').value.trim() || (code ? 'Guest' : 'Remy')).slice(0, 16);
   music.start(); // inside the click, so browsers allow audio
   if (!code) {
-    startLocal({ humanName: name, humanSkills: { ...build }, bots: Number($<HTMLSelectElement>('bots').value) });
+    startLocal({ humanName: name, humanSkills: { ...build }, bots: Number($<HTMLSelectElement>('bots').value), wardrobe: loadWardrobe() });
     return;
   }
   const btn = $<HTMLButtonElement>('start');
@@ -95,7 +97,7 @@ $('start').addEventListener('click', async () => {
   $('menu-error').textContent = '';
   const guest = new Guest();
   try {
-    const { worldSeed, id } = await guest.join(code, name, { ...build });
+    const { worldSeed, id } = await guest.join(code, name, { ...build }, loadWardrobe());
     startGuest(guest, worldSeed, id);
   } catch (err) {
     guest.leave();
@@ -142,7 +144,16 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     run(sim, me, (input, step) => {
       const i = withKeepUpFacing(sim, me, withAim(sim, me, input.view, input.read(step)));
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use, jump: pending.jump || i.jump } : i;
+      pending = pending
+        ? {
+            ...i,
+            sense: pending.sense || i.sense,
+            use: pending.use || i.use,
+            jump: pending.jump || i.jump,
+            buy: i.buy ?? pending.buy,
+            wear: i.wear ?? pending.wear,
+          }
+        : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);
@@ -208,6 +219,7 @@ function run(
   const input = new HumanInput(view);
   input.enabled = true;
   const hud = new Hud(sim, me, view);
+  const shop = new ShopPanel(sim, me, input);
 
   let paused = false;
   window.addEventListener('keydown', (e) => {
@@ -250,6 +262,7 @@ function run(
         : e.type === 'serve' ? (byMe || close(e.at, 30) ? 'bounce' : null)
         : e.type === 'pass' ? (mine ? 'catch' : close(e.at, 30) ? 'bounce' : null)
         : e.type === 'drop' ? (mine || close(e.at, 30) ? 'drop' : null)
+        : e.type === 'buy' ? (byMe ? 'celebrate' : null)
         : e.type === 'sling' ? (byMe || close(e.at, 20) ? 'sling' : null)
         : e.type === 'pigeon' ? (byMe ? 'pigeonHit' : close(e.at, 30) ? 'thud' : null)
         : e.type === 'flush' ? (close(e.at, 30) ? 'flap' : null)
@@ -286,6 +299,8 @@ function run(
     }
     view.update(dt, now / 1000);
     hud.update(dt);
+    shop.update();
+    saveWardrobe(me);
     sounds();
     requestAnimationFrame(frame);
   };

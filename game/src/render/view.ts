@@ -19,6 +19,8 @@ import {
   pigeonAt,
 } from '../sim/sim';
 import { Arena, Bridge, STREAM_HALF_WIDTH, World } from '../sim/world';
+import { COSMETICS, Outfit, SLOTS } from '../sim/cosmetics';
+import { buildCosmetic, displayModel } from './cosmetics';
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 
@@ -57,7 +59,26 @@ interface PlayerView {
   speed: number;
   /** Whether this character casts shadows (only those near the camera do). */
   shadows: boolean;
+  /** The little sprout on top of the head; a hat hides it. */
+  sprout: THREE.Object3D;
+  /** What the model is dressed in now, and the clothes' models. */
+  outfitKey: string;
+  outfit: THREE.Object3D[];
+  flappers: { obj: THREE.Object3D; side: number }[];
 }
+
+interface ShopView {
+  group: THREE.Group;
+  sign: THREE.Object3D;
+  display: THREE.Group;
+  beacon: THREE.Mesh;
+  /** Which item the stall shows off now, and since when. */
+  showing: number;
+  shownAt: number;
+}
+
+/** The shops' colour: a ghostly violet. */
+export const SHOP_COLOR = 0xc77dff;
 
 /** Which sport a game totem stands for. */
 type Sport = 'flowers' | 'pigeons';
@@ -288,6 +309,7 @@ export class WorldView {
   private arrowViews: THREE.Group[] = [];
   private pigeonViews = new Map<number, PigeonView>();
   private shootMarkers: HuntMarker[] = [];
+  private shopViews = new Map<number, ShopView>();
   /** The crosshair, shown while holding a bow or a catapult. */
   private crosshair: HTMLDivElement;
   private particles: { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; max: number; gravity: number }[] = [];
@@ -983,7 +1005,7 @@ export class WorldView {
     obj.position.y = 2.05;
     root.add(obj);
     this.scene.add(root);
-    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, catapult, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0 };
+    pv = { root, body, head, armL, armR, legL, legR, label, pickBar, bob: 0, blink: 2 + rng.next() * 3, eyes, sword, bow, shield, catapult, horns, halo, ghost: false, follow: 0, wasSwinging: false, swingStep: 0, trail, nocked, labelObj: obj, labelHtml: '', shadows: true, yaw: p.facing, speed: 0, sprout, outfitKey: '', outfit: [], flappers: [] };
     this.players.set(p.id, pv);
     return pv;
   }
@@ -1087,6 +1109,8 @@ export class WorldView {
       pv.armL.rotation.x = picking ? -1.2 + Math.sin(time * 14) * 0.2 : -swing * 0.9;
       pv.armR.rotation.x = picking ? -1.2 - Math.sin(time * 14) * 0.2 : swing * 0.9;
       this.poseGear(p, pv, dt);
+      this.dress(pv, p.outfit);
+      for (const f of pv.flappers) f.obj.rotation.y = f.side * (0.35 + Math.sin(time * (p.ghost ? 3 : 2 + speed)) * 0.3);
       if (p.ghost !== pv.ghost) this.setGhost(pv, p.ghost);
       if (p.ghost) {
         // Ghosts float.
@@ -1249,6 +1273,30 @@ export class WorldView {
       if (livePigeons.has(id)) continue;
       this.scene.remove(v.root);
       this.pigeonViews.delete(id);
+    }
+
+    // Shops: only ghosts can see them.
+    for (const shop of sim.shops) {
+      const sv = this.shopView(shop.id);
+      sv.group.visible = me.ghost;
+      if (!me.ghost) continue;
+      const sp = this.near(shop.pos);
+      sv.group.position.set(sp.x, w.terrainAt(shop.pos.x, shop.pos.z), sp.z);
+      sv.group.rotation.y = shop.id * 1.7;
+      sv.sign.rotation.y = time * 1.2;
+      // The stall shows off a different item every few seconds.
+      if (time - sv.shownAt > 4 || sv.shownAt === 0) {
+        sv.shownAt = time;
+        sv.showing = (sv.showing + 1 + shop.id * 5) % COSMETICS.length;
+        sv.display.clear();
+        const m = displayModel(COSMETICS[sv.showing].id);
+        m.scale.setScalar(1.3);
+        sv.display.add(m);
+      }
+      sv.display.rotation.y = time * 0.8;
+      sv.display.position.y = 1.95 + Math.sin(time * 2 + shop.id) * 0.06;
+      const ds = dist(me.pos, shop.pos);
+      (sv.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.3, Math.max(0, (ds - 10) / 60));
     }
 
     // Totems: there while ready; gone (respawning elsewhere) otherwise.
@@ -1564,6 +1612,101 @@ export class WorldView {
       t.rotation.set(-Math.PI / 2, 0, 0);
       t.position.set(0, 1.0, 0);
     }
+  }
+
+  /** Puts the player's clothes on the model when they changed. */
+  private dress(pv: PlayerView, outfit: Outfit) {
+    const key = SLOTS.map((s) => outfit[s] ?? '').join('|');
+    if (key === pv.outfitKey) return;
+    pv.outfitKey = key;
+    for (const o of pv.outfit) o.removeFromParent();
+    pv.outfit = [];
+    pv.flappers = [];
+    let hatTop = 0;
+    for (const slot of SLOTS) {
+      const id = outfit[slot];
+      if (!id) continue;
+      const parts = buildCosmetic(id);
+      const attach = (to: THREE.Object3D, o: THREE.Object3D | undefined) => {
+        if (!o) return;
+        to.add(o);
+        pv.outfit.push(o);
+      };
+      attach(pv.head, parts.head);
+      attach(pv.body, parts.body);
+      attach(pv.legL, parts.legL);
+      attach(pv.legR, parts.legR);
+      if (parts.top) hatTop = parts.top;
+      if (parts.flappers) pv.flappers.push(...parts.flappers);
+    }
+    // A hat hides the sprout, and a halo floats over the hat.
+    pv.sprout.visible = !outfit.hat;
+    pv.halo.position.y = Math.max(0.62, hatTop + 0.12);
+    for (const o of pv.outfit) {
+      o.traverse((m) => {
+        if (!(m instanceof THREE.Mesh)) return;
+        m.castShadow = pv.shadows && !pv.ghost;
+        if (pv.ghost) {
+          m.userData.mat = m.material;
+          m.material = GHOST_MAT;
+        }
+      });
+    }
+  }
+
+  /** A market stall with a striped awning, a counter and an item on show. */
+  private shopView(id: number): ShopView {
+    let sv = this.shopViews.get(id);
+    if (sv) return sv;
+    const group = new THREE.Group();
+    const wood = lambert(0x8a5a2e);
+    const dark = lambert(0x5a3a22);
+    const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
+      const o = new THREE.Mesh(geo, m);
+      o.position.set(x, y, z);
+      o.castShadow = true;
+      group.add(o);
+      return o;
+    };
+    add(new THREE.BoxGeometry(2.6, 0.12, 1.8), dark, 0, 0.06, 0);
+    add(new THREE.BoxGeometry(2.2, 0.95, 0.7), wood, 0, 0.6, 0.45);
+    add(new THREE.BoxGeometry(2.35, 0.08, 0.82), lambert(0xd9a55a), 0, 1.1, 0.45);
+    for (const x of [-1.15, 1.15]) for (const z of [-0.75, 0.75]) add(new THREE.CylinderGeometry(0.06, 0.07, 2.6, 6), dark, x, 1.3, z);
+    // The awning: violet and cream stripes, sloping down to the front.
+    const stripes = 8;
+    for (let i = 0; i < stripes; i++) {
+      const stripe = add(new THREE.BoxGeometry(2.7 / stripes, 0.05, 2.0), lambert(i % 2 ? 0xfff3df : SHOP_COLOR), -1.35 + (2.7 / stripes) * (i + 0.5), 2.7, 0.1);
+      stripe.rotation.x = 0.22;
+    }
+    // Scalloped edge along the front.
+    for (let i = 0; i < stripes; i++) {
+      const flap = add(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 12, 1, false, 0, Math.PI), lambert(i % 2 ? 0xfff3df : SHOP_COLOR), -1.35 + (2.7 / stripes) * (i + 0.5), 2.48, 1.12);
+      flap.rotation.x = Math.PI / 2;
+      flap.rotation.y = Math.PI;
+    }
+    // Folded clothes and a hat stand on the counter.
+    const piles = [0xe85d4a, 0x3f8fd8, 0xffd23f, 0x5fd0c0];
+    piles.forEach((c, i) => add(new THREE.BoxGeometry(0.32, 0.08, 0.26), lambert(c), -0.85 + i * 0.25, 1.18 + (i % 2) * 0.08, 0.4));
+    add(new THREE.CylinderGeometry(0.03, 0.05, 0.5, 6), dark, 0.75, 1.39, 0.4);
+    // A spinning gold coin over the stall: the sign.
+    const sign = new THREE.Group();
+    sign.position.y = 3.35;
+    const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.07, 24), new THREE.MeshLambertMaterial({ color: 0xffcc33, emissive: 0x664400 }));
+    coin.rotation.x = Math.PI / 2;
+    const mark = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 6, 18), new THREE.MeshLambertMaterial({ color: 0xffe680, emissive: 0x664400 }));
+    mark.position.z = 0.04;
+    sign.add(coin, mark);
+    group.add(sign);
+    const display = new THREE.Group();
+    display.position.set(0, 1.95, 0.15);
+    group.add(display);
+    const beacon = makeBeacon(SHOP_COLOR, 0.5);
+    group.add(beacon);
+    group.visible = false;
+    this.scene.add(group);
+    sv = { group, sign, display, beacon, showing: 0, shownAt: 0 };
+    this.shopViews.set(id, sv);
+    return sv;
   }
 
   private setGhost(pv: PlayerView, ghost: boolean) {

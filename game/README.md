@@ -128,6 +128,17 @@ them in. The numbers live in the keep-up section at the top of `src/sim/sim.ts`.
 A devil or angel totem moves somewhere else when its quest is taken and returns 30 s later. Quests end when the
 time runs out, or when you are disarmed or killed. The numbers live at the top of `src/sim/sim.ts`.
 
+## Shops and clothes
+
+| Rule | In the prototype |
+| --- | --- |
+| Coins | Every Prestige point earned also pays one coin. Prestige is the score; coins are what you spend |
+| Shops only for the dead | Four violet market stalls (more with big crowds) stand on the map, but only ghosts can see them, on the minimap and the Tab map too. Walk up to one and its inventory opens; walk away to close it. The mouse is freed so you can click |
+| Only for looks | 28 items in five slots: hats, faces (glasses, masks, a mustache), necks, backs (capes, a backpack, wings) and feet. One item per slot is worn, everyone sees it, and nothing changes how you play. Buying an item puts it on; at a shop you can swap between what you own |
+| Prices grow exponentially | 25 coins for a ★ item, doubling with every ★ up to 1600 for ★★★★★★★ (`PRICE_BASE`, `PRICE_TIER_GROWTH`), and every item you own makes the next one 20% dearer (`PRICE_OWNED_GROWTH`, in `src/sim/cosmetics.ts`) |
+| Kept between games | Your coins and clothes are saved in the browser (`localStorage`), and a guest brings theirs to a friend's game. There is no server, so this is trusted, not checked |
+| Bots shop too | A ghost bot with coins to spare and a shop roughly on its way back (at most 30 m out of its way) buys something it does not have, preferably for a free slot, before it walks to a revival totem |
+
 ## AI players
 
 Because there is only one human tester, the game adds AI players (`src/sim/ai.ts`) that play by the same
@@ -162,15 +173,18 @@ bird in flight.
 - `src/sim/`: the game rules and AI, with no rendering, so they run headless in tests.
   - `sim.ts`: players, movement, picking, trampling, the hunt and shoot spots, pigeons, totems, quests and combat.
   - `ai.ts`: bot brains and the director that runs them.
+  - `cosmetics.ts`: the clothes and accessories, their prices, and cleaning up a stored wardrobe.
   - `skills.ts`: skill budget and what each rank does. Tuning numbers live here and at the top of `sim.ts`.
   - `world.ts`: the generated landscape (height map, streams, bridges, props, all tiling seamlessly around the wrap-around map) and picking hunt areas.
   - `nav.ts`: A* path finding for AI players.
   - `roster.ts`: the AI players.
-- `src/render/view.ts`: three.js scene. Flowers are drawn only if your character can perceive them.
+- `src/render/view.ts`: three.js scene. Flowers are drawn only if your character can perceive them, shops only while you are a ghost.
+- `src/render/cosmetics.ts`: the 3D models of the clothes, and the item pictures in the shop.
+- `src/shop.ts`, `src/wardrobe.ts`: the shop's inventory panel, and saving coins and clothes in the browser.
 - `src/net.ts`: browser-hosted multiplayer over WebRTC.
 - `src/audio.ts`: generated music and sound effects (Web Audio, no audio files). The music speeds up and adds drums during a hunt, and gets more urgent in the last 15 seconds of your own hunt.
 - `src/hud.ts`, `src/input.ts`, `src/main.ts`: overlay, controls and the game loop.
-- `test/sim.test.ts`, `test/pigeons.test.ts`: rule tests and headless AI games (`npm test`).
+- `test/sim.test.ts`, `test/pigeons.test.ts`, `test/shop.test.ts`: rule tests and headless AI games (`npm test`).
 
 ## Not in this prototype
 

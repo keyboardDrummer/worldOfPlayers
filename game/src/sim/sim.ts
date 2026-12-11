@@ -30,6 +30,7 @@ import {
 } from './skills';
 import { PLAYER_RADIUS } from './constants';
 import { Arena, World, insideArena } from './world';
+import { Outfit, Slot, Wardrobe, cosmetic, price, sanitizeWardrobe, withArticle } from './cosmetics';
 
 export { PLAYER_RADIUS };
 export const PICK_RANGE = 1.6;
@@ -65,6 +66,13 @@ export const TOTEM_COUNTS: Record<TotemKind, number> = { devil: 4, angel: 2, rev
 export const REVIVE_SAFE_SECONDS = 3;
 /** Ghosts float quickly, so the walk to a revival totem does not take ages. */
 export const GHOST_SPEED = 1.5;
+/**
+ * Shops sell clothes and accessories for coins. Only ghosts can see and use them:
+ * dying is when you go shopping. Every Prestige point earned also pays one coin.
+ */
+export const SHOP_COUNT = 4;
+export const SHOP_RANGE = 3.5;
+export const COINS_PER_PRESTIGE = 1;
 /** Angels move faster, so they can catch up with the armed. */
 export const ANGEL_SPEED_BOOST = 1.3;
 
@@ -227,6 +235,10 @@ export interface PlayerInput {
   aimY?: number;
   /** Optional facing override (radians). */
   face?: number;
+  /** Pressed this tick, at a shop: buy this item (and put it on). */
+  buy?: string;
+  /** Pressed this tick, at a shop: put on this item you own, or take it off if you wear it. */
+  wear?: string;
 }
 
 export const emptyInput = (): PlayerInput => ({
@@ -270,6 +282,12 @@ export interface Player {
   pickTarget: number | null;
   pickProgress: number;
   prestige: number;
+  /** Coins to spend at the shops: one for every Prestige point earned. */
+  coins: number;
+  /** Clothes and accessories bought, by id (see cosmetics.ts). */
+  owned: string[];
+  /** What is worn: at most one item per slot. Only for looks. */
+  outfit: Outfit;
   /** A ghost was hit by a weapon. It walks to a revival totem to come back. */
   ghost: boolean;
   item: Item | null;
@@ -417,6 +435,12 @@ export interface ShootSpot {
   freeAt: number;
 }
 
+/** A shop stall. Only ghosts can see it; walking up to it opens its inventory. */
+export interface Shop {
+  id: number;
+  pos: Vec2;
+}
+
 export interface Totem {
   id: number;
   kind: TotemKind;
@@ -484,7 +508,8 @@ export type EventType =
   | 'drop'
   | 'sling'
   | 'pigeon'
-  | 'flush';
+  | 'flush'
+  | 'buy';
 export interface SimEvent {
   /** Increases by one per event; never reused, even after old events are dropped. */
   seq: number;
@@ -516,6 +541,8 @@ export interface NewPlayer {
   skills: Skills;
   isHuman?: boolean;
   pos?: Vec2;
+  /** Coins and clothes kept from earlier games. */
+  wardrobe?: Wardrobe;
 }
 
 export class Sim {
@@ -528,8 +555,10 @@ export class Sim {
   readonly ranges: ShootSpot[] = [];
   readonly pigeons: Pigeon[] = [];
   readonly totems: Totem[] = [];
-  /** Keep-up fields. They stay where they are. */
+  /** Keep-up fields. A post moves somewhere else when its balls run out. */
   readonly fields: BallField[] = [];
+  /** Shop stalls, seen only by ghosts. They stay where they are. */
+  readonly shops: Shop[] = [];
   readonly arrows: Arrow[] = [];
   readonly results: GameResult[] = [];
   readonly events: SimEvent[] = [];
@@ -546,7 +575,7 @@ export class Sim {
   constructor(
     readonly world: World,
     seed = 1,
-    opts: { huntSpots?: number; shootSpots?: number; ballFields?: number; totems?: Partial<Record<TotemKind, number>> } = {},
+    opts: { huntSpots?: number; shootSpots?: number; ballFields?: number; totems?: Partial<Record<TotemKind, number>>; shops?: number } = {},
   ) {
     this.rng = new Rng(seed);
     const first = world.firstArena;
@@ -578,6 +607,21 @@ export class Sim {
         this.totems.push({ id: this.nextTotemId++, kind, pos: this.findTotemSpot(near), readyAt: 0 });
       }
     }
+    // Shops spread over the map: of a few candidate spots, the one furthest from the other shops.
+    const shops = opts.shops ?? SHOP_COUNT;
+    for (let i = 0; i < shops; i++) {
+      let best: Vec2 | null = null;
+      let bestGap = -1;
+      for (let k = 0; k < 12; k++) {
+        const c = this.findTotemSpot();
+        const gap = Math.min(Infinity, ...this.shops.map((s) => dist(s.pos, c)));
+        if (gap > bestGap) {
+          bestGap = gap;
+          best = c;
+        }
+      }
+      this.shops.push({ id: i + 1, pos: best! });
+    }
   }
 
   /** The hunt spot nearest to a position. */
@@ -600,6 +644,7 @@ export class Sim {
   }
 
   addPlayer(p: NewPlayer): Player {
+    const wardrobe = sanitizeWardrobe(p.wardrobe);
     const player: Player = {
       id: this.nextPlayerId++,
       name: p.name,
@@ -617,6 +662,9 @@ export class Sim {
       pickTarget: null,
       pickProgress: 0,
       prestige: 0,
+      coins: wardrobe.coins,
+      owned: wardrobe.owned,
+      outfit: wardrobe.outfit,
       ghost: false,
       item: null,
       quest: null,
@@ -738,6 +786,29 @@ export class Sim {
     return true;
   }
 
+  /** The shop a ghost stands at, if any. The living cannot see the shops. */
+  shopAt(p: Player): Shop | undefined {
+    if (!p.ghost) return undefined;
+    return this.shops.find((s) => dist(p.pos, s.pos) <= SHOP_RANGE);
+  }
+
+  /** What an item costs this player now: dearer with every item they already own. */
+  priceFor(p: Player, id: string): number {
+    const c = cosmetic(id);
+    return c ? price(c, p.owned.length) : Infinity;
+  }
+
+  /** Whether the player can buy an item right now. */
+  canBuy(p: Player, id: string): boolean {
+    return !!this.shopAt(p) && !!cosmetic(id) && !p.owned.includes(id) && p.coins >= this.priceFor(p, id);
+  }
+
+  /** Pays Prestige, and as many coins with it. */
+  award(p: Player, prestige: number) {
+    p.prestige += prestige;
+    p.coins += prestige * COINS_PER_PRESTIGE;
+  }
+
   /** The totem a player can use right now, if any. */
   usableTotem(p: Player): Totem | undefined {
     return this.totems.find((t) => {
@@ -795,6 +866,8 @@ export class Sim {
       p.input.sense = false;
       p.input.use = false;
       p.input.jump = false;
+      p.input.buy = undefined;
+      p.input.wear = undefined;
     }
   }
 
@@ -813,6 +886,8 @@ export class Sim {
     if (input.sense && !p.ghost) this.useSense(p);
     if (input.use) this.use(p, input);
     this.stepJump(p, input, dt);
+    if (input.buy) this.buy(p, input.buy);
+    if (input.wear) this.wear(p, input.wear);
 
     // Interact: revive or take a quest at a totem, start a hunt or a shoot, borrow a catapult, otherwise pick.
     const totem = input.interact ? this.usableTotem(p) : undefined;
@@ -914,6 +989,29 @@ export class Sim {
     if (p.pickProgress >= PICK_TIME) this.completePick(p, target);
   }
 
+  // ---- shopping ----------------------------------------------------------------
+
+  private buy(p: Player, id: string) {
+    if (!this.canBuy(p, id)) return;
+    const c = cosmetic(id)!;
+    const cost = this.priceFor(p, id);
+    p.coins -= cost;
+    p.owned.push(id);
+    p.outfit = { ...p.outfit, [c.slot]: id };
+    this.log('buy', `${p.name} bought ${withArticle(c)}`, 'good', [p.id], p.pos);
+  }
+
+  /** Puts on an item you own, or takes it off if you already wear it. */
+  private wear(p: Player, id: string) {
+    const c = cosmetic(id);
+    if (!c || !p.owned.includes(id) || !this.shopAt(p)) return;
+    const slot: Slot = c.slot;
+    const outfit = { ...p.outfit };
+    if (outfit[slot] === id) delete outfit[slot];
+    else outfit[slot] = id;
+    p.outfit = outfit;
+  }
+
   private completePick(p: Player, f: Flower) {
     p.pickTarget = null;
     p.pickProgress = 0;
@@ -921,7 +1019,7 @@ export class Sim {
     const g = this.huntById(f.gameId)?.game;
     f.state = 'picked';
     p.stats.picked++;
-    p.prestige += PRESTIGE_PER_FLOWER;
+    this.award(p, PRESTIGE_PER_FLOWER);
     if (g) {
       g.picked++;
       g.picks[p.id] = (g.picks[p.id] ?? 0) + 1;
@@ -1047,6 +1145,7 @@ export class Sim {
       if ([...this.hunts, ...this.fields].some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
       if (this.ranges.some((r) => dist(c, r.arena.center) < r.arena.radius * 0.6)) continue;
       if (!relax && this.totems.some((t) => dist(c, t.pos) < 25)) continue;
+      if (!relax && this.shops.some((s) => dist(c, s.pos) < 12)) continue;
       return c;
     }
     return w.findLand(this.rng, w.spawnPoint, 6, 20);
@@ -1216,7 +1315,7 @@ export class Sim {
       by.stats.kills++;
       if (by.quest?.kind === 'devil') {
         by.quest.count++;
-        by.prestige += PRESTIGE_PER_KILL;
+        this.award(by, PRESTIGE_PER_KILL);
         bonus = ` (+${PRESTIGE_PER_KILL})`;
       }
     }
@@ -1238,7 +1337,7 @@ export class Sim {
     let bonus = '';
     if (by.quest?.kind === 'angel') {
       by.quest.count++;
-      by.prestige += PRESTIGE_PER_DISARM;
+      this.award(by, PRESTIGE_PER_DISARM);
       bonus = ` (+${PRESTIGE_PER_DISARM})`;
     }
     this.log('disarm', `${by.name} disarmed ${q.name}${bonus}!`, 'good', [by.id, q.id], q.pos);
@@ -1778,7 +1877,7 @@ export class Sim {
     let bonus = '';
     if (by) {
       const pay = flying ? PRESTIGE_PER_FLYING_PIGEON : PRESTIGE_PER_PIGEON;
-      by.prestige += pay;
+      this.award(by, pay);
       by.stats.pigeons++;
       bonus = ` (+${pay})`;
       if (g) {
