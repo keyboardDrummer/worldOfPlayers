@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { Rng, angleDiff, dist, heading } from '../sim/math';
+import { Rng, Vec2, angleDiff, dist, heading, nearCopy, sub, wrapDelta } from '../sim/math';
 import {
   ARROW_LAUNCH_HEIGHT,
   ARROW_SPEED,
@@ -223,6 +223,12 @@ export class WorldView {
   private trampledMat = new THREE.MeshLambertMaterial({ color: 0x6b5b3a });
   /** Tree crowns and boulders as spheres, so the camera can avoid ending up behind one. */
   private occluders: { c: THREE.Vector3; r: number }[] = [];
+  /**
+   * The map wraps around, so things are drawn at their copy nearest the viewer,
+   * and the landscape is drawn nine times, in a 3 x 3 grid around the map.
+   */
+  private focus: Vec2 = { x: 0, z: 0 };
+  private landscape = new THREE.Group();
 
   constructor(
     container: HTMLElement,
@@ -247,6 +253,11 @@ export class WorldView {
 
   get canvas() {
     return this.renderer.domElement;
+  }
+
+  /** Where to draw something: its copy on the wrap-around map nearest the viewer. */
+  private near(p: Vec2): Vec2 {
+    return nearCopy(p, this.focus);
   }
 
   resize() {
@@ -276,30 +287,12 @@ export class WorldView {
     this.sun.shadow.bias = -0.0005;
     s.add(this.sun, this.sun.target);
 
-    s.add(this.buildTerrain(w));
-    // Plain meadow beyond the edge of the map, so the world does not end in the sky.
-    // Ground to the horizon around the map, with the map itself cut out: valleys in the
-    // map dip below this plane, and it must never cover them.
-    const outerShape = new THREE.Shape();
-    outerShape.moveTo(-1000, -1000);
-    outerShape.lineTo(1000, -1000);
-    outerShape.lineTo(1000, 1000);
-    outerShape.lineTo(-1000, 1000);
-    outerShape.closePath();
-    const hole = new THREE.Path();
-    const H = w.halfSize;
-    hole.moveTo(-H, -H);
-    hole.lineTo(-H, H);
-    hole.lineTo(H, H);
-    hole.lineTo(H, -H);
-    hole.closePath();
-    outerShape.holes.push(hole);
-    const outer = new THREE.Mesh(new THREE.ShapeGeometry(outerShape), lambert(0x6f9f49));
-    outer.rotation.x = -Math.PI / 2;
-    outer.position.y = -3;
-    s.add(outer);
-    s.add(this.buildWater(w));
-    for (const b of w.bridges) s.add(this.buildBridge(b));
+    // The landscape is built once and drawn as a 3 x 3 grid of copies: the map wraps
+    // around, so past every edge you see the other side of the map continue seamlessly.
+    const land = this.landscape;
+    land.add(this.buildTerrain(w));
+    land.add(this.buildWater(w));
+    for (const b of w.bridges) land.add(this.buildBridge(b));
 
     const rng = new Rng(42);
     const rot = () => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rng.range(0, 6), 0));
@@ -318,10 +311,10 @@ export class WorldView {
       (t.blossom ? blossomCrowns : leafCrowns).push(compose(t.pos.x, cy, t.pos.z, rot(), r, r * 0.85, r));
       this.occluders.push({ c: new THREE.Vector3(t.pos.x, cy, t.pos.z), r: r * 0.95 });
     }
-    s.add(instanced(new THREE.CylinderGeometry(0.22, 0.32, 1, 7), lambert(0x6b4a2b), trunks, true));
+    land.add(instanced(new THREE.CylinderGeometry(0.22, 0.32, 1, 7), lambert(0x6b4a2b), trunks, true));
     const crownGeo = new THREE.IcosahedronGeometry(1, 1);
-    s.add(instanced(crownGeo, lambert(0xf6c4d8, true), blossomCrowns, true));
-    s.add(instanced(crownGeo, lambert(0x3f7a35, true), leafCrowns, true));
+    land.add(instanced(crownGeo, lambert(0xf6c4d8, true), blossomCrowns, true));
+    land.add(instanced(crownGeo, lambert(0x3f7a35, true), leafCrowns, true));
 
     // Boulders.
     const boulders = w.boulders.map((b) => {
@@ -329,13 +322,13 @@ export class WorldView {
       this.occluders.push({ c: new THREE.Vector3(b.pos.x, y + b.height * 0.4, b.pos.z), r: b.radius * 0.9 });
       return compose(b.pos.x, y + b.height * 0.25, b.pos.z, rot(), b.radius, b.height, b.radius);
     });
-    s.add(instanced(new THREE.DodecahedronGeometry(1, 0), lambert(0x8f8b82, true), boulders, true));
+    land.add(instanced(new THREE.DodecahedronGeometry(1, 0), lambert(0x8f8b82, true), boulders, true));
 
     // Bushes, where flowers hide.
     const bushes = w.bushes.map((b) =>
       compose(b.pos.x, w.terrainAt(b.pos.x, b.pos.z) + b.radius * 0.5, b.pos.z, rot(), b.radius, b.radius * 0.75, b.radius),
     );
-    s.add(instanced(new THREE.IcosahedronGeometry(1, 1), lambert(0x2f6b2a, true), bushes, true));
+    land.add(instanced(new THREE.IcosahedronGeometry(1, 1), lambert(0x2f6b2a, true), bushes, true));
 
     // Grass tufts.
     const tufts: THREE.Matrix4[] = [];
@@ -346,7 +339,16 @@ export class WorldView {
       const h = rng.range(0.15, 0.35);
       tufts.push(compose(x, w.terrainAt(x, z) + h / 2, z, rot(), 1, h, 1));
     }
-    s.add(instanced(new THREE.ConeGeometry(0.07, 1, 4), lambert(0x5c9a3c), tufts, false));
+    land.add(instanced(new THREE.ConeGeometry(0.07, 1, 4), lambert(0x5c9a3c), tufts, false));
+
+    const L = w.size;
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const copy = i === 0 && j === 0 ? land : land.clone();
+        copy.position.set(i * L, 0, j * L);
+        s.add(copy);
+      }
+    }
 
     // Sixth sense beam.
     this.senseBeam = new THREE.Mesh(
@@ -503,9 +505,9 @@ export class WorldView {
     for (let i = 0; i <= n; i++) {
       const ang = (i / n) * Math.PI * 2;
       for (const r of [a.radius - 0.3, a.radius + 0.3]) {
-        const x = a.center.x + Math.sin(ang) * r;
-        const z = a.center.z + Math.cos(ang) * r;
-        verts.push(x, w.groundAt({ x, z }) + 0.1, z);
+        const x = Math.sin(ang) * r;
+        const z = Math.cos(ang) * r;
+        verts.push(x, w.groundAt({ x: a.center.x + x, z: a.center.z + z }) + 0.1, z);
       }
       if (i > 0) {
         const k = i * 2;
@@ -520,7 +522,6 @@ export class WorldView {
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }),
     );
     this.scene.add(m.boundary);
-    m.group.position.set(a.center.x, w.terrainAt(a.center.x, a.center.z), a.center.z);
   }
 
   /** Devil, angel and revival totems: carved pillars with a light beam while they are there. */
@@ -802,7 +803,7 @@ export class WorldView {
     const center = new THREE.Mesh(parts.center, parts.centerMat);
     center.position.y = 0.44;
     root.add(center);
-    root.position.set(f.pos.x, ground, f.pos.z);
+    root.position.y = ground;
     root.scale.setScalar(0.001);
     let sparkle: THREE.Sprite | null = null;
     if (f.hidden) {
@@ -817,7 +818,7 @@ export class WorldView {
         }),
       );
       sparkle.scale.setScalar(0.001);
-      sparkle.position.set(f.pos.x, ground + 1.9, f.pos.z);
+      sparkle.position.y = ground + 1.9;
       this.scene.add(sparkle);
     }
     this.scene.add(root);
@@ -830,6 +831,11 @@ export class WorldView {
     const sim = this.sim;
     const w = sim.world;
     const me = this.viewer;
+    // Crossing an edge of the map moves you to the other side: carry what lingers along.
+    const jx = me.pos.x - this.focus.x - wrapDelta(me.pos.x - this.focus.x);
+    const jz = me.pos.z - this.focus.z - wrapDelta(me.pos.z - this.focus.z);
+    if (jx || jz) for (const q of this.particles) q.mesh.position.add(new THREE.Vector3(jx, 0, jz));
+    this.focus = { ...me.pos };
 
     for (const p of sim.players) {
       const pv = this.playerView(p);
@@ -845,7 +851,8 @@ export class WorldView {
           if (o instanceof THREE.Mesh && o.material !== GHOST_MAT && o !== pv.trail) o.castShadow = shadows;
         });
       }
-      pv.root.position.set(p.pos.x, w.groundAt(p.pos), p.pos.z);
+      const at = this.near(p.pos);
+      pv.root.position.set(at.x, w.groundAt(p.pos), at.z);
       // Turn and change pace smoothly: AI steering adjusts many times a second, and
       // drawing every small change made heads and bodies stutter.
       pv.yaw += angleDiff(p.facing, pv.yaw) * Math.min(1, dt * (p.action ? 25 : 12));
@@ -891,6 +898,10 @@ export class WorldView {
     for (const f of sim.flowers) {
       live.add(f.id);
       const fv = this.flowerView(f);
+      const fp = this.near(f.pos);
+      fv.root.position.x = fp.x;
+      fv.root.position.z = fp.z;
+      if (fv.sparkle) fv.sparkle.position.set(fp.x, fv.sparkle.position.y, fp.z);
       const target = sim.canSee(me, f) ? 1 : 0;
       fv.shown += (target - fv.shown) * Math.min(1, dt * 6);
       if (f.state === 'trampled' && dist(me.pos, f.pos) < 25) {
@@ -924,7 +935,8 @@ export class WorldView {
     const sensed = me.sense && me.sense.flowerId !== null ? sim.flower(me.sense.flowerId) : undefined;
     if (sensed && sensed.state === 'growing') {
       this.senseBeam.visible = true;
-      this.senseBeam.position.set(sensed.pos.x, w.terrainAt(sensed.pos.x, sensed.pos.z) + 15, sensed.pos.z);
+      const sp = this.near(sensed.pos);
+      this.senseBeam.position.set(sp.x, w.terrainAt(sensed.pos.x, sensed.pos.z) + 15, sp.z);
       (this.senseBeam.material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.15 * Math.sin(time * 5);
     } else {
       this.senseBeam.visible = false;
@@ -938,6 +950,9 @@ export class WorldView {
       if (m.boundary) m.boundary.visible = !!h;
       if (!h) return;
       this.placeMarker(m, h.arena);
+      const c = this.near(h.arena.center);
+      m.group.position.set(c.x, w.terrainAt(c.x, c.z), c.z);
+      m.boundary!.position.set(c.x, 0, c.z);
       let color = 0x55cc55;
       if (h.game) color = 0xff5fa2;
       else if (sim.time < h.freeAt) color = 0x999999;
@@ -958,6 +973,9 @@ export class WorldView {
       if (m.boundary) m.boundary.visible = !!r;
       if (!r) return;
       this.placeMarker(m, r.arena);
+      const c = this.near(r.arena.center);
+      m.group.position.set(c.x, w.terrainAt(c.x, c.z), c.z);
+      m.boundary!.position.set(c.x, 0, c.z);
       const color = r.game ? SHOOT_COLORS.running : sim.time < r.freeAt ? SHOOT_COLORS.resting : SHOOT_COLORS.free;
       for (const o of [m.ring, m.flag, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
       (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
@@ -987,7 +1005,8 @@ export class WorldView {
       const ready = t.readyAt <= sim.time;
       tv.group.visible = ready;
       if (!ready) continue;
-      tv.group.position.set(t.pos.x, w.terrainAt(t.pos.x, t.pos.z), t.pos.z);
+      const tp = this.near(t.pos);
+      tv.group.position.set(tp.x, w.terrainAt(t.pos.x, t.pos.z), tp.z);
       tv.spin.rotation.y = time * 1.5;
       tv.spin.position.y = 2.35 + Math.sin(time * 2 + t.id) * 0.1;
       const dt2 = dist(me.pos, t.pos);
@@ -1037,7 +1056,8 @@ export class WorldView {
       const a: Arrow | undefined = sim.arrows[i];
       g.visible = !!a;
       if (!a) return;
-      g.position.set(a.pos.x, a.y, a.pos.z);
+      const ap = this.near(a.pos);
+      g.position.set(ap.x, a.y, ap.z);
       (g.userData.arrow as THREE.Object3D).visible = !a.stone;
       (g.userData.stone as THREE.Object3D).visible = !!a.stone;
       // Point along the flight path: nose up while rising, down while falling.
@@ -1060,8 +1080,11 @@ export class WorldView {
     const dir = offset.clone().normalize();
     let t = 1;
     for (const { c, r } of this.occluders) {
-      if (Math.abs(c.x - target.x) > L + r || Math.abs(c.z - target.z) > L + r) continue;
-      const oc = target.clone().sub(c);
+      // Tree crowns and boulders are stored once: use the copy nearest the player.
+      const ox = wrapDelta(c.x - target.x);
+      const oz = wrapDelta(c.z - target.z);
+      if (Math.abs(ox) > L + r || Math.abs(oz) > L + r) continue;
+      const oc = new THREE.Vector3(-ox, target.y - c.y, -oz);
       const b = oc.dot(dir);
       const cc = oc.lengthSq() - r * r;
       if (cc < 0) continue; // the player is inside it
@@ -1161,7 +1184,7 @@ export class WorldView {
       const at = pigeonAt(pg, sim.time);
       pos = at.pos;
       y = at.y;
-      v.root.rotation.set(0, heading({ x: pg.to.pos.x - pg.from.pos.x, z: pg.to.pos.z - pg.from.pos.z }), 0);
+      v.root.rotation.set(0, heading(sub(pg.to.pos, pg.from.pos)), 0);
       const flap = Math.sin(time * 28 + pg.id) * 0.9;
       v.wings[0].rotation.z = flap;
       v.wings[1].rotation.z = -flap;
@@ -1182,7 +1205,8 @@ export class WorldView {
     } else visible = false;
     v.shown += ((visible ? 1 : 0) - v.shown) * Math.min(1, dt * 6);
     v.root.visible = v.shown > 0.01;
-    v.root.position.set(pos.x, y, pos.z);
+    const at = this.near(pos);
+    v.root.position.set(at.x, y, at.z);
     v.root.scale.setScalar(Math.max(0.001, v.shown) * 1.5);
   }
 
@@ -1290,7 +1314,8 @@ export class WorldView {
     for (let i = 0; i < n; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length], transparent: true, depthWrite: false });
       const mesh = new THREE.Mesh(PARTICLE_GEO, mat);
-      mesh.position.set(at.x, y, at.z);
+      const p = this.near(at);
+      mesh.position.set(p.x, y, p.z);
       const a = Math.random() * Math.PI * 2;
       const up = gravity > 0 ? 0.6 + Math.random() : 0.3 + Math.random() * 0.4;
       const vel = new THREE.Vector3(Math.cos(a) * speed * Math.random(), up * speed, Math.sin(a) * speed * Math.random());

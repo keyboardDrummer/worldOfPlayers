@@ -1,7 +1,6 @@
-import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v } from './math';
+import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v, wrapDelta } from './math';
 import {
   ARROW_SPEED,
-  BASH_RANGE,
   BLOCK_TIME,
   CATAPULT_DRAW,
   CLAIM_RANGE,
@@ -78,6 +77,8 @@ const THINK_INTERVAL = 0.2;
 /** How often a bot reconsiders where to go. */
 /** A bot keeps its goal until it is gone or done; this is only a safety net against getting stuck on one. */
 const GOAL_MAX_HOLD = 60;
+/** How close an angel bot gets before holding its shield up. */
+const ANGEL_SHIELD_UP_RANGE = 4;
 /** How much a bot's taste varies from one choice to the next (costs are scaled by e^±this). */
 const GOAL_WHIM = 0.6;
 
@@ -616,9 +617,14 @@ export class BotBrain {
     const d = bestD;
     this.moveTo(input, best.pos, d > 6 && p.stamina > 1);
     input.face = heading(sub(best.pos, p.pos));
-    if (d < BASH_RANGE + PLAYER_RADIUS - 0.1 && sim.time >= p.readyAt && !p.action) {
-      input.use = true;
+    // Close in behind a raised shield: slower, but safe, and it disarms on contact.
+    if (d < ANGEL_SHIELD_UP_RANGE) {
       input.aim = input.face;
+      if (sim.isBlocking(p)) input.hold = true;
+      else if (sim.time >= p.readyAt && !p.action) {
+        input.use = true;
+        input.hold = true;
+      }
     }
   }
 
@@ -728,7 +734,7 @@ export class BotBrain {
   private chooseTarget(): { id: number; pos: Vec2 } | null {
     const sim = this.sim;
     const p = this.player;
-    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(o.pos.x - p.pos.x) < 30 && Math.abs(o.pos.z - p.pos.z) < 30);
+    const near = sim.players.filter((o) => o !== p && !o.ghost && Math.abs(wrapDelta(o.pos.x - p.pos.x)) < 30 && Math.abs(wrapDelta(o.pos.z - p.pos.z)) < 30);
     let best: { id: number; pos: Vec2 } | null = null;
     let bestScore = Infinity;
     for (const [id, pos] of this.known) {

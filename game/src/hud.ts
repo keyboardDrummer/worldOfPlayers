@@ -1,4 +1,4 @@
-import { angleDiff, dist, heading, sub } from './sim/math';
+import { angleDiff, dist, heading, sub, wrapDelta } from './sim/math';
 import {
   CLAIM_RANGE,
   GameResult,
@@ -241,7 +241,8 @@ export class Hud {
     const c = this.bigMap;
     const size = Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.9 * Math.min(2, window.devicePixelRatio || 1));
     if (c.width !== size) c.width = c.height = size;
-    this.drawMap(c, 0, 0, this.sim.world.halfSize, 1.8 * (size / 900));
+    // Centered on you: the map wraps around, so there is no fixed middle.
+    this.drawMap(c, this.me.pos.x, this.me.pos.z, this.sim.world.halfSize, 1.8 * (size / 900));
   }
 
   private where(c: Vec2) {
@@ -362,12 +363,17 @@ export class Hud {
     const me = this.me;
     const size = c.width;
     const s = size / (range * 2);
-    const tx = (x: number) => size / 2 + (x - cx) * s;
-    const tz = (z: number) => size / 2 + (z - cz) * s;
+    // The short way from the center, also across the edges of the wrap-around map.
+    const tx = (x: number) => size / 2 + wrapDelta(x - cx) * s;
+    const tz = (z: number) => size / 2 + wrapDelta(z - cz) * s;
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle = '#1d2a16';
     ctx.fillRect(0, 0, size, size);
-    ctx.drawImage(this.terrain(), cx - range + w.halfSize, cz - range + w.halfSize, range * 2, range * 2, 0, 0, size, size);
+    // The terrain image repeats in every direction, like the map itself.
+    const pattern = ctx.createPattern(this.terrain(), 'repeat')!;
+    pattern.setTransform(new DOMMatrix().translateSelf(size / 2 - (cx + w.halfSize) * s, size / 2 - (cz + w.halfSize) * s).scaleSelf(s, s));
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, 0, size, size);
 
     // Hunt areas.
     for (const h of sim.hunts) {
@@ -455,8 +461,8 @@ export class Hud {
     const goalHunt = me.ghost ? undefined : (sim.nearestHunt(me.pos, (h) => !!h.game) ?? sim.nearestHunt(me.pos));
     const goal = goalTotem ? goalTotem.pos : goalHunt?.arena.center;
     const goalColor = goalTotem ? TOTEM_COLORS.revive : goalHunt?.game ? '#ff5fa2' : '#55cc55';
-    const dx = goal ? goal.x - cx : 0;
-    const dz = goal ? goal.z - cz : 0;
+    const dx = goal ? wrapDelta(goal.x - cx) : 0;
+    const dz = goal ? wrapDelta(goal.z - cz) : 0;
     const d = Math.hypot(dx, dz);
     if (goal && d > range - 4) {
       const ex = size / 2 + (dx / d) * (size / 2 - 10);

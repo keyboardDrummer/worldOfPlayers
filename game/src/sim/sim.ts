@@ -12,6 +12,8 @@ import {
   scale,
   sub,
   v,
+  wrap,
+  wrapDelta,
 } from './math';
 import {
   SENSE_REVEAL_SECONDS,
@@ -159,6 +161,8 @@ export interface PlayerInput {
   sense: boolean;
   /** Pressed this tick: attack with the weapon, or raise the shield. */
   use: boolean;
+  /** Held down: keep the shield raised for as long as it is held. */
+  hold?: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
   aim?: number;
   /** How far away a bow or catapult shot should come down (meters). */
@@ -294,7 +298,7 @@ export function pigeonAt(pg: Pigeon, t: number): Perch {
   const e = k * k * (3 - 2 * k);
   const hop = 1.5 + 0.08 * dist(pg.from.pos, pg.to.pos);
   return {
-    pos: add(pg.from.pos, scale(sub(pg.to.pos, pg.from.pos), e)),
+    pos: wrap(add(pg.from.pos, scale(sub(pg.to.pos, pg.from.pos), e))),
     y: pg.from.y + (pg.to.y - pg.from.y) * e + Math.sin(Math.PI * k) * hop,
   };
 }
@@ -406,7 +410,8 @@ const DIRS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west'
 
 /** "north-east" and so on, with north toward -z (the top of the map). */
 export function compassDir(from: Vec2, to: Vec2) {
-  const ang = Math.atan2(to.x - from.x, -(to.z - from.z));
+  const d = sub(to, from);
+  const ang = Math.atan2(d.x, -d.z);
   return DIRS[(Math.round(ang / (Math.PI / 4)) + 8) % 8];
 }
 
@@ -670,6 +675,9 @@ export class Sim {
     this.stepPigeons();
     this.stepArrows(dt);
     this.resolveCollisions();
+    // The map wraps around: whoever walked off one edge comes back in at the other.
+    for (const p of this.players) p.pos = wrap(p.pos);
+    for (const a of this.arrows) a.pos = wrap(a.pos);
     this.trample();
     this.startlePigeons();
     for (const h of this.hunts) this.updateGame(h, dt);
@@ -729,8 +737,9 @@ export class Sim {
     // Picking means crouching: slow walk only. Swinging, drawing and blocking slow you too.
     const picking = p.pickTarget !== null;
     let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
-    if (p.item === 'shield') speed *= ANGEL_SPEED_BOOST;
-    if (p.action) speed *= p.action.kind === 'block' ? 0.4 : 0.5;
+    // An angel is quick, but walks at normal speed behind a raised shield.
+    if (p.item === 'shield' && p.action?.kind !== 'block') speed *= ANGEL_SPEED_BOOST;
+    if (p.action && p.action.kind !== 'block') speed *= 0.5;
     if (p.ghost) speed = WALK_SPEED * GHOST_SPEED;
     if (moving && !p.ghost) {
       // Uphill is slower, downhill a little faster.
@@ -859,7 +868,7 @@ export class Sim {
   private useTotem(p: Player, t: Totem) {
     if (t.kind === 'revive') {
       p.ghost = false;
-      p.pos = add(t.pos, scale(fromHeading(p.facing), -1.2));
+      p.pos = wrap(add(t.pos, scale(fromHeading(p.facing), -1.2)));
       if (this.world.blocked(p.pos)) p.pos = this.world.findLand(this.rng, t.pos, 1, 2.5);
       p.safeUntil = this.time + REVIVE_SAFE_SECONDS;
       p.stamina = staminaMax(p.skills);
@@ -915,13 +924,12 @@ export class Sim {
   /** Somewhere on dry, open land, away from hunt areas and other totems. */
   findTotemSpot(near?: Vec2): Vec2 {
     const w = this.world;
-    const lim = w.halfSize - 15;
+    const lim = w.halfSize;
     for (let attempt = 0; attempt < 600; attempt++) {
       const relax = attempt > 400;
       const c = near
-        ? add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60)))
+        ? wrap(add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60))))
         : v(this.rng.range(-lim, lim), this.rng.range(-lim, lim));
-      if (Math.abs(c.x) > lim || Math.abs(c.z) > lim) continue;
       if (w.blocked(c) || w.streamDistAt(c) < 4 || w.obstaclesNear(c, 2).length > 0) continue;
       if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
       if (this.ranges.some((r) => dist(c, r.arena.center) < r.arena.radius * 0.6)) continue;
@@ -961,6 +969,11 @@ export class Sim {
     // A drawn bow and a raised shield follow the aim; a swing is committed.
     if (a.kind !== 'swing' && input.aim !== undefined) p.facing = input.aim;
     if (a.kind === 'block') {
+      if (input.hold && p.item === 'shield') {
+        // Held: the shield stays up; the pause before raising it again starts on letting go.
+        a.end = Math.max(a.end, this.time + 0.05);
+        p.readyAt = Math.max(p.readyAt, a.end + BLOCK_COOLDOWN - BLOCK_TIME);
+      }
       if (this.time >= a.end) p.action = null;
       else this.shieldBash(p);
       return;
@@ -1172,13 +1185,13 @@ export class Sim {
     for (let attempt = 0; attempt < 200; attempt++) {
       const a = this.rng.range(0, Math.PI * 2);
       const r = 2.5 + Math.sqrt(this.rng.next()) * (arena.radius - 4);
-      const p = add(arena.center, scale(fromHeading(a), r));
+      const p = wrap(add(arena.center, scale(fromHeading(a), r)));
       if (w.blocked(p) || w.obstaclesNear(p, 0.8).length > 0) continue;
       if (w.bushesNear(p, 2).some((b) => dist(b.pos, p) < b.radius + 0.6)) continue;
       if (this.flowers.some((f) => f.state === 'growing' && dist(f.pos, p) < 2.5)) continue;
       return p;
     }
-    return add(arena.center, v(1.5, 0));
+    return wrap(add(arena.center, v(1.5, 0)));
   }
 
   private updateGame(h: HuntSpot, dt: number) {
@@ -1416,14 +1429,14 @@ export class Sim {
   private shotNearPigeons(a: Arrow): boolean {
     for (const pg of this.pigeons) {
       if (pg.state !== 'perched' && pg.state !== 'flying') continue;
-      if (Math.abs(pg.pos.x - a.pos.x) > STARTLE_SHOT || Math.abs(pg.pos.z - a.pos.z) > STARTLE_SHOT) continue;
+      if (Math.abs(wrapDelta(pg.pos.x - a.pos.x)) > STARTLE_SHOT || Math.abs(wrapDelta(pg.pos.z - a.pos.z)) > STARTLE_SHOT) continue;
       const d = Math.hypot(dist(pg.pos, a.pos), pg.y - a.y);
       if (d <= PIGEON_HIT_RADIUS) {
         this.hitPigeon(pg, this.player(a.owner));
         return true;
       }
       // A near miss startles it once the shot has gone past (not on its way in).
-      const passed = (pg.pos.x - a.pos.x) * a.dir.x + (pg.pos.z - a.pos.z) * a.dir.z < 0;
+      const passed = wrapDelta(pg.pos.x - a.pos.x) * a.dir.x + wrapDelta(pg.pos.z - a.pos.z) * a.dir.z < 0;
       if (passed && d <= STARTLE_SHOT && pg.state === 'perched') this.flushNear(pg.pos, pg.y, 0.1, this.player(a.owner));
     }
     return false;
