@@ -655,6 +655,28 @@ describe('keep-up', () => {
     expect(b.prestige).toBe(PRESTIGE_PER_PASS + 2 * PRESTIGE_PER_PASS);
   });
 
+  it('bots serve on their own: an idle human, even at the post, does not hold them up', () => {
+    const sim = new Sim(world, 3);
+    const ai = new AIDirector(sim, 21);
+    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
+    const f = sim.fields[0];
+    const c = f.arena.center;
+    // Bots start on their waiting spots around the post, and play keep-up there.
+    for (const p of sim.players) {
+      if (p.isHuman) continue;
+      p.pos = { x: c.x + Math.sin(p.id * 2.39996) * 6, z: c.z + Math.cos(p.id * 2.39996) * 6 };
+      ai.brainFor(p.id)!.goal = { kind: 'ball', field: f };
+    }
+    let servedBy: number | null = null;
+    run(sim, 15, () => {
+      human.pos = v(c.x + 1.5, c.z); // right at the post, idle: the bots do not wait for it
+      ai.update(DT);
+      if (f.ball && servedBy === null) servedBy = f.ball.lastTouch;
+    });
+    expect(servedBy).not.toBeNull();
+    expect(servedBy).not.toBe(human.id);
+  });
+
   it('bots on a field keep the ball up and pass it around', () => {
     const sim = new Sim(world, 3);
     const ai = new AIDirector(sim, 21);

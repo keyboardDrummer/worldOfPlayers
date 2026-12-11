@@ -430,28 +430,31 @@ export class BotBrain {
   }
 
   /**
-   * Whether this bot is the one to go for the ball: nearest to where it comes down, of those
-   * allowed to touch it. A human is left the catch only when they are already close by,
-   * since a bot cannot tell whether a human is going for it.
+   * Whether this bot is the one to go for the ball: nearest to where it comes down, of the
+   * bots allowed to touch it. Bots take turns among themselves, but never wait for a human:
+   * if a human gets there first, the human catches it.
    */
   private isCatcher(f: BallField, b: Ball): boolean {
     const me = this.player;
     if (!this.sim.canTouch(me, b)) return false;
     const mine = dist(me.pos, b.target);
     return !this.sim.players.some((q) => {
-      if (q === me || !this.sim.canTouch(q, b) || !this.playsAt(q, f)) return false;
+      if (q === me || q.isHuman || !this.sim.canTouch(q, b) || !this.playsAt(q, f)) return false;
       const d = dist(q.pos, b.target);
-      if (q.isHuman) return d < 2.5;
       return d < mine || (d === mine && q.id < me.id);
     });
   }
 
-  /** The player nearest to the post, of those playing here, serves. */
+  /** The bot nearest to the post, of those playing here, serves. Nobody makes the bots wait: a human may serve first. */
   private isServer(f: BallField): boolean {
     const me = this.player;
     const c = f.arena.center;
     const mine = dist(me.pos, c);
-    return !this.sim.players.some((q) => q !== me && !q.ghost && this.playsAt(q, f) && dist(q.pos, c) < mine);
+    return !this.sim.players.some((q) => {
+      if (q === me || q.ghost || q.isHuman || !this.playsAt(q, f)) return false;
+      const d = dist(q.pos, c);
+      return d < mine || (d === mine && q.id < me.id);
+    });
   }
 
   /** Which way to face from a point so the ball goes to someone about a pass away, with some error. */
