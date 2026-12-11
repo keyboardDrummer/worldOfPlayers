@@ -1,4 +1,4 @@
-import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v, wrapDelta } from './math';
+import { Rng, Vec2, add, angleDiff, dist, fromHeading, heading, len, norm, scale, sub, v, wrapDelta } from './math';
 import {
   ARROW_SPEED,
   BLOCK_TIME,
@@ -8,11 +8,13 @@ import {
   Pigeon,
   ShootGame,
   ShootSpot,
+  EventType,
   PICK_RANGE,
   PLAYER_RADIUS,
   Player,
   PlayerInput,
   SWORD_ARC,
+  SNEAK_SPEED,
   SWORD_RANGE,
   Sim,
   TOTEM_RANGE,
@@ -23,7 +25,7 @@ import {
   pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
-import { sightRange } from './skills';
+import { WALK_SPEED, sightRange } from './skills';
 import { COSMETICS } from './cosmetics';
 
 /** A ghost bot visits a shop when it is roughly on the way to a revival totem: at most this many meters out of its way. */
@@ -60,7 +62,66 @@ export interface Personality {
   careless?: boolean;
   /** 0..1: chance to raise the shield in time against an attack. */
   reflex?: number;
+  /** 0..1: chance to sneak into hiding when it spots someone armed. Defaults by role. */
+  caution?: number;
 }
+
+const CAUTION: Record<Role, number> = { builder: 0.7, guardian: 0.4, fighter: 0.25 };
+
+/** Where a bot last saw (or heard) another player, and how they were moving. */
+interface Sighting {
+  pos: Vec2;
+  vel: Vec2;
+  t: number;
+}
+
+/**
+ * A devil looking for someone it lost sight of. It goes to where they vanished,
+ * then checks the places a sneaker would hide (bushes, then trees, then open
+ * ground along the way they were going), in a circle that widens as the trail
+ * gets colder. Wherever it has been, it has looked.
+ */
+interface Search {
+  target: number;
+  /** The time of the sighting this search started from. */
+  since: number;
+  from: Vec2;
+  /** Which way they were going when last seen, if they were moving. */
+  dir: Vec2 | null;
+  /** Points the devil walked through: everything close to them has been looked at. */
+  looked: Vec2[];
+  spot: SearchSpot | null;
+}
+
+interface SearchSpot {
+  pos: Vec2;
+  /** Seen to be empty once the devil comes this close. */
+  r: number;
+}
+
+/** A trail goes cold: a bot forgets someone it has not seen or heard for this long. */
+const MEMORY_SECONDS = 25;
+/** How far off a bot hears what someone does. */
+const NOISE: Partial<Record<EventType, number>> = {
+  swing: 25,
+  shoot: 20,
+  draw: 12,
+  sling: 15,
+  block: 20,
+  pick: 8,
+  trample: 12,
+  flush: 25,
+};
+/** A search covers how far a sneaker could have gone, up to this. */
+const SEARCH_MAX_RADIUS = 26;
+/** Bots notice someone armed this close, and may hide. */
+const HIDE_ALERT = 22;
+/** They come out once the armed player is this far, or out of sight for HIDE_CALM_SECONDS. */
+const HIDE_CLEAR = 32;
+const HIDE_CALM_SECONDS = 6;
+/** Found in hiding: run for it. */
+const HIDE_FOUND = 3.5;
+const FLEE_SECONDS = 3;
 
 /** Where a bot is headed for Prestige. */
 /** A hunt goal remembers which game it was for (null: the spot was free), so it ends with that game. */
@@ -78,7 +139,7 @@ const SHOOT_FAR = 13;
 /** How far a bot fires at a bird in flight. */
 const SHOOT_FLYING_MAX = 18;
 
-type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot';
+type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'hide';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
@@ -113,6 +174,18 @@ export class BotBrain {
   crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
   targetPlayer: number | null = null;
+  /** Where it last saw or heard each other player (forgotten when the trail goes cold). */
+  readonly sightings = new Map<number, Sighting>();
+  private heardSeq = 0;
+  /** A devil's search for someone it lost sight of. */
+  search: Search | null = null;
+  /** The nearest armed player it can see, refreshed when it thinks. */
+  private alert: Player | null = null;
+  /** Hiding from someone armed: from whom, and the spot it sneaks to. */
+  hiding: { from: number; spot: Vec2; inBush: boolean } | null = null;
+  private fleeUntil = 0;
+  /** One roll per devil quest: whether to hide from it. */
+  private hideRolls = new Map<string, boolean>();
   /** The pigeon it is after during a shoot, and where it stands to shoot it. */
   targetPigeon: number | null = null;
   private stand: { pigeon: number; at: Vec2; from: Vec2 } | null = null;
@@ -162,7 +235,10 @@ export class BotBrain {
     this.goalTimer -= dt;
 
     this.mode = this.chooseMode();
+    if (this.mode !== 'ghost' && this.mode !== 'devil' && this.mode !== 'angel' && this.takeCover(input)) this.mode = 'hide';
     switch (this.mode) {
+      case 'hide':
+        break;
       case 'ghost':
         this.revive(input);
         break;
@@ -573,37 +649,52 @@ export class BotBrain {
     return options[options.length - 1];
   }
 
-  private pickVictim(): Player | undefined {
+  /**
+   * Someone to go after: a player it can see, or one it lost sight of not long ago.
+   * A lost trail counts as further away, and more so the colder it gets.
+   */
+  private pickVictim(): { q: Player; seen: boolean } | undefined {
     const sim = this.sim;
     const p = this.player;
     const cur = this.targetPlayer !== null ? sim.player(this.targetPlayer) : undefined;
-    let best: Player | undefined;
+    let best: { q: Player; seen: boolean } | undefined;
     let bestScore = Infinity;
     for (const q of sim.players) {
       if (q === p || q.ghost) continue;
-      let score = dist(p.pos, q.pos);
+      const seen = sim.canSeePlayer(p, q);
+      const s = seen ? undefined : this.sightings.get(q.id);
+      if (!seen && !s) continue;
+      let score = dist(p.pos, seen ? q.pos : s!.pos);
       if (score > 80) continue;
+      if (s) score += 8 + (sim.time - s.t) * 1.5;
       if (q.item === 'shield') score += 25; // a shield can disarm you: pick easier prey
       if (q === cur) score -= 6;
       if (sim.time < q.safeUntil) score += 30;
       if (score < bestScore) {
         bestScore = score;
-        best = q;
+        best = { q, seen };
       }
     }
-    this.targetPlayer = best ? best.id : null;
+    this.targetPlayer = best ? best.q.id : null;
     return best;
   }
 
   private devil(input: PlayerInput) {
     const sim = this.sim;
     const p = this.player;
-    const q = this.pickVictim();
-    if (!q) {
+    const victim = this.pickVictim();
+    if (!victim) {
       // Nobody around: gather flowers meanwhile, where other players will come.
+      this.search = null;
       this.gather(input);
       return;
     }
+    const q = victim.q;
+    if (!victim.seen) {
+      this.searchFor(input, q.id);
+      return;
+    }
+    this.search = null;
     const d = dist(p.pos, q.pos);
     const toQ = heading(sub(q.pos, p.pos));
     const guarded = sim.isBlocking(q) && Math.abs(angleDiff(heading(sub(p.pos, q.pos)), q.facing)) < 1.3;
@@ -644,18 +735,107 @@ export class BotBrain {
     }
   }
 
+  /**
+   * Look for someone who slipped out of sight: first where they were last seen,
+   * then the hiding places around it (see Search).
+   */
+  private searchFor(input: PlayerInput, id: number) {
+    const p = this.player;
+    const s = this.sightings.get(id)!;
+    let sr = this.search;
+    if (!sr || sr.target !== id || sr.since !== s.t) {
+      // A fresh trail (just lost them, or heard them somewhere): start from there.
+      sr = this.search = {
+        target: id,
+        since: s.t,
+        from: { ...s.pos },
+        dir: len(s.vel) > 0.5 ? norm(s.vel) : null,
+        looked: [],
+        spot: null,
+      };
+    }
+    const last = sr.looked[sr.looked.length - 1];
+    if (!last || dist(last, p.pos) > 1.5) sr.looked.push({ ...p.pos });
+    if (sr.spot && this.searched(sr, sr.spot)) sr.spot = null;
+    if (!sr.spot) sr.spot = this.nextSearchSpot(sr);
+    if (!sr.spot) {
+      // Looked everywhere they could be: the trail has gone cold.
+      this.sightings.delete(id);
+      this.search = null;
+      return;
+    }
+    const d = dist(p.pos, sr.spot.pos);
+    this.moveTo(input, sr.spot.pos, d > 14 && p.stamina > 2);
+  }
+
+  private searched(sr: Search, spot: SearchSpot): boolean {
+    return sr.looked.some((l) => dist(l, spot.pos) < spot.r);
+  }
+
+  /**
+   * The most promising place not yet looked at: close to the devil, close to where
+   * the prey vanished, ahead of the way they were going, and good cover.
+   */
+  private nextSearchSpot(sr: Search): SearchSpot | null {
+    const sim = this.sim;
+    const w = sim.world;
+    const p = this.player;
+    const age = sim.time - sr.since;
+    // How far a sneaker could have got by now.
+    const reach = Math.min(SEARCH_MAX_RADIUS, 5 + WALK_SPEED * SNEAK_SPEED * age);
+    const options: { spot: SearchSpot; bonus: number }[] = [{ spot: { pos: sr.from, r: 2 }, bonus: 10 }];
+    if (sr.dir) {
+      for (let k = 5; k <= reach; k += 5) options.push({ spot: { pos: add(sr.from, scale(sr.dir, k)), r: 4 }, bonus: 3 });
+    }
+    // A still sneaker in a bush is seen from about 2 m, by a tree from about 4.
+    for (const b of w.bushesNear(sr.from, reach)) options.push({ spot: { pos: b.pos, r: 1.6 }, bonus: 5 });
+    for (const t of w.treesNear(sr.from, reach)) {
+      const side = t.trunkRadius + 1;
+      const toward = dist(t.pos, p.pos) > 0.1 ? norm(sub(p.pos, t.pos)) : v(1, 0);
+      options.push({ spot: { pos: add(t.pos, scale(toward, side)), r: side + 1.2 }, bonus: 2 });
+    }
+    // Some open ground in a ring, for someone standing still in the open (seen from about 6 m).
+    for (let k = 0; k < 8; k++) {
+      options.push({ spot: { pos: add(sr.from, scale(fromHeading((k / 8) * Math.PI * 2), reach * 0.6)), r: 4.5 }, bonus: 0 });
+    }
+    let best: SearchSpot | null = null;
+    let bestScore = Infinity;
+    for (const { spot, bonus } of options) {
+      if (this.nav.isBlocked(spot.pos) || this.searched(sr, spot)) continue;
+      let score = dist(p.pos, spot.pos) + 0.6 * dist(sr.from, spot.pos) - bonus * 2;
+      if (sr.dir) {
+        const off = sub(spot.pos, sr.from);
+        if (len(off) > 1) score -= 5 * (norm(off).x * sr.dir.x + norm(off).z * sr.dir.z);
+      }
+      score += this.rng.range(0, 2); // not every devil searches in the same order
+      if (score < bestScore) {
+        bestScore = score;
+        best = spot;
+      }
+    }
+    return best;
+  }
+
   private angel(input: PlayerInput) {
     const sim = this.sim;
     const p = this.player;
-    // Go after the nearest armed player and raise the shield into them.
+    // Go after the nearest armed player it can see, or one it saw not long ago.
     let best: Player | undefined;
+    let bestAt: Vec2 = p.pos;
     let bestD = 90;
+    let bestSeen = false;
     for (const q of sim.players) {
       if (q === p || q.ghost || (q.item !== 'sword' && q.item !== 'bow')) continue;
-      const d = dist(p.pos, q.pos);
+      const seen = sim.canSeePlayer(p, q);
+      const s = this.sightings.get(q.id);
+      if (!seen && (!s || sim.time - s.t > 10)) continue;
+      const at = seen ? q.pos : s!.pos;
+      const d = dist(p.pos, at) + (seen ? 0 : 6);
       if (d < bestD) {
         bestD = d;
         best = q;
+        bestAt = at;
+        bestSeen = seen;
       }
     }
     if (!best) {
@@ -664,8 +844,14 @@ export class BotBrain {
       return;
     }
     this.targetPlayer = best.id;
-    const d = bestD;
-    this.moveTo(input, best.pos, d > 6 && p.stamina > 1);
+    const d = dist(p.pos, bestAt);
+    if (!bestSeen && d < 2) {
+      // Not here any more: forget that lead.
+      this.sightings.delete(best.id);
+      return;
+    }
+    this.moveTo(input, bestAt, d > 6 && p.stamina > 1);
+    if (!bestSeen) return;
     input.face = heading(sub(best.pos, p.pos));
     // Close in behind a raised shield: slower, but safe, and it disarms on contact.
     if (d < ANGEL_SHIELD_UP_RANGE) {
@@ -676,6 +862,86 @@ export class BotBrain {
         input.hold = true;
       }
     }
+  }
+
+  /**
+   * Someone unarmed who spots a devil may sneak into the nearest bush (or behind a
+   * tree) away from it and keep still until it has gone. Found anyway: run.
+   * Returns whether it is busy hiding or fleeing.
+   */
+  private takeCover(input: PlayerInput): boolean {
+    const sim = this.sim;
+    const p = this.player;
+    if (p.item === 'shield' || p.item === 'sword' || p.item === 'bow') {
+      this.hiding = null;
+      return false;
+    }
+    const from = this.hiding ? sim.player(this.hiding.from) : this.alert;
+    if (sim.time < this.fleeUntil && from && !from.ghost) {
+      this.steer(input, add(p.pos, scale(norm(sub(p.pos, from.pos)), 5)), true);
+      return true;
+    }
+    if (!from || from.ghost || (from.item !== 'sword' && from.item !== 'bow')) {
+      this.hiding = null;
+      return false;
+    }
+    if (!this.hiding) {
+      const key = `${from.id}:${from.quest?.until ?? 0}`;
+      if (!this.hideRolls.has(key)) {
+        if (this.hideRolls.size > 50) this.hideRolls.clear();
+        this.hideRolls.set(key, this.rng.next() < (this.personality.caution ?? CAUTION[this.personality.role]));
+      }
+      if (!this.hideRolls.get(key)) return false;
+      this.hiding = { from: from.id, ...this.hidingSpot(from) };
+    }
+    const seen = sim.canSeePlayer(p, from);
+    const s = this.sightings.get(from.id);
+    const d = dist(p.pos, from.pos);
+    if ((seen && d > HIDE_CLEAR) || (!seen && (!s || sim.time - s.t > HIDE_CALM_SECONDS))) {
+      this.hiding = null; // it has gone
+      return false;
+    }
+    if (seen && d < HIDE_FOUND && from.seenWithin === null) {
+      // Found: run for it.
+      this.hiding = null;
+      this.fleeUntil = sim.time + FLEE_SECONDS;
+      this.steer(input, add(p.pos, scale(norm(sub(p.pos, from.pos)), 5)), true);
+      return true;
+    }
+    input.sneak = true;
+    const h = this.hiding;
+    const there = dist(p.pos, h.spot) < (h.inBush ? 0.5 : 0.8);
+    if (!there) this.moveTo(input, h.spot, false);
+    return true;
+  }
+
+  /** The nearest bush away from the threat; otherwise the far side of a tree; otherwise just away. */
+  private hidingSpot(from: Player): { spot: Vec2; inBush: boolean } {
+    const sim = this.sim;
+    const p = this.player;
+    const away = dist(p.pos, from.pos) > 0.1 ? norm(sub(p.pos, from.pos)) : v(1, 0);
+    const toThreat = dist(p.pos, from.pos);
+    let best: { spot: Vec2; inBush: boolean } | null = null;
+    let bestScore = Infinity;
+    for (const b of sim.world.bushesNear(p.pos, 14)) {
+      if (dist(b.pos, from.pos) < toThreat - 2 || this.nav.isBlocked(b.pos)) continue;
+      const score = dist(p.pos, b.pos) - 3 * dot(norm(sub(b.pos, p.pos)), away);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { spot: { ...b.pos }, inBush: true };
+      }
+    }
+    if (best) return best;
+    for (const t of sim.world.treesNear(p.pos, 10)) {
+      const spot = add(t.pos, scale(norm(sub(t.pos, from.pos)), t.trunkRadius + PLAYER_RADIUS + 0.3));
+      if (dist(spot, from.pos) < toThreat - 2 || this.nav.isBlocked(spot)) continue;
+      const score = dist(p.pos, spot) + 3;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { spot, inBush: false };
+      }
+    }
+    return best ?? { spot: add(p.pos, scale(away, 6)), inBush: false };
   }
 
   /** Raise the shield against a sword about to land or an arrow about to hit, if the reflexes allow. */
@@ -717,9 +983,53 @@ export class BotBrain {
 
   // ---- perception ----------------------------------------------------------
 
+  /**
+   * Who it can see, and what it hears: fighting, shooting, picking, trampling and
+   * startled pigeons give away where someone is, even someone sneaking.
+   */
+  private watchPlayers() {
+    const sim = this.sim;
+    const p = this.player;
+    const now = sim.time;
+    let alert: Player | null = null;
+    let alertD = HIDE_ALERT;
+    for (const q of sim.players) {
+      if (q === p) continue;
+      if (q.ghost) {
+        this.sightings.delete(q.id);
+        continue;
+      }
+      if (!sim.canSeePlayer(p, q)) continue;
+      this.sightings.set(q.id, { pos: { ...q.pos }, vel: { ...q.vel }, t: now });
+      const d = dist(p.pos, q.pos);
+      if ((q.item === 'sword' || q.item === 'bow') && d < alertD) {
+        alertD = d;
+        alert = q;
+      }
+    }
+    this.alert = alert;
+    const events = sim.events;
+    let i = events.length;
+    while (i > 0 && events[i - 1].seq > this.heardSeq) i--;
+    for (; i < events.length; i++) {
+      const e = events[i];
+      this.heardSeq = e.seq;
+      const range = NOISE[e.type];
+      const who = e.involves[0];
+      if (!range || !e.at || who === undefined || who === p.id || dist(e.at, p.pos) > range) continue;
+      const prev = this.sightings.get(who);
+      if (prev && prev.t >= e.t) continue;
+      this.sightings.set(who, { pos: { ...e.at }, vel: v(0, 0), t: e.t });
+    }
+    for (const [id, s] of this.sightings) {
+      if (now - s.t > MEMORY_SECONDS || !sim.player(id)) this.sightings.delete(id);
+    }
+  }
+
   private perceive() {
     const sim = this.sim;
     const p = this.player;
+    this.watchPlayers();
     if (!this.spot?.game) {
       this.known.clear();
       return;
@@ -898,6 +1208,8 @@ export class BotBrain {
     }
   }
 }
+
+const dot = (a: Vec2, b: Vec2) => a.x * b.x + a.z * b.z;
 
 /** Owns all bot brains and tells them when a game ends. */
 export class AIDirector {

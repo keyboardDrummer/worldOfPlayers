@@ -33,7 +33,7 @@
         <button id="start">Play</button>
         <p id="menu-error"></p>
         <p class="small">
-          <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · mouse look (click to lock) · <kbd>E</kbd> start / pick / totem ·
+          <kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint · <kbd>C</kbd> sneak · mouse look (click to lock) · <kbd>E</kbd> start / pick / totem ·
           <kbd>F</kbd> or click: attack, sling or shield · mouse up (or <kbd>R</kbd>/<kbd>V</kbd>) aims up · <kbd>Q</kbd> Sixth sense · hold <kbd>Tab</kbd> map · <kbd>M</kbd> music · <kbd>H</kbd> help · <kbd>P</kbd> pause
         </p>
       </div>
@@ -50,6 +50,7 @@
       <div id="meters">
         <div class="meter"><span>Stamina (Shift)</span><div class="bar"><div id="stamina-fill"></div></div></div>
         <div class="meter"><span id="sense-label">Sixth sense</span><div class="bar"><div id="sense-fill"></div></div></div>
+        <div class="meter" id="stealth"></div>
         <div class="meter" id="coins"></div>
         <div class="meter small" id="sound"></div>
       </div>
@@ -71,6 +72,7 @@
           <li><b>Sixth sense</b> (<kbd>Q</kbd>): a beam of light marks the nearest flower for a few seconds.</li>
           <li><b>Running</b> (<kbd>Shift</kbd>): sprint, but sprinting over a flower in the open tramples it, yours included.</li>
           <li>Hold <kbd>E</kbd> near a flower to pick it.</li>
+          <li><b>Sneaking</b> (<kbd>C</kbd>, again or <kbd>Shift</kbd> to stop): you move slower, but others only see you within about 12 m (and not on their map). Stand still and it drops to 6 m, by a tree to 4 m, and inside a bush to 2.5 m. Players with more <b>Sight</b> spot you from a little further. Attacking gives you away. Devils remember where they last saw or heard you, and come looking: they check the bushes and trees around that spot, starting with the way you were going.</li>
           <li>Everyone earns 10 Prestige per flower they pick.</li>
           <li><b>Pigeon shoot</b> (blue beam, orange while it runs): press <kbd>E</kbd> at its <b>pigeon totem</b> (a big pigeon on a perch) to start a 75-second shoot, or to borrow a catapult for one that runs. Pigeons sit in the trees; look up (move the mouse up, or <kbd>R</kbd>/<kbd>V</kbd>) and shoot with <kbd>F</kbd> or click. The crosshair shows your aim, and a shot aimed close to a pigeon goes to its height. 10 Prestige for a pigeon in a tree, 20 for one in flight. Sprinting nearby, walking right under a tree or a near miss makes them fly to another tree, and some leave for good. <b>Sight</b> sets how far away you spot one among the leaves. Catapult stones never hurt players.</li>
           <li>A hunt lasts 90 seconds, ends when all flowers are gone, and stops if nobody has been in the hunt area for 15 seconds.</li>

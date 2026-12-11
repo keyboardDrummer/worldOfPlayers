@@ -1,6 +1,7 @@
 import { angleDiff, dist, heading, sub, wrapDelta } from './sim/math';
 import {
   CLAIM_RANGE,
+  STILL_SECONDS,
   GameResult,
   PRESTIGE_PER_FLOWER,
   PRESTIGE_PER_FLYING_PIGEON,
@@ -39,6 +40,8 @@ export class Hud {
   private sense = $<HTMLDivElement>('sense-fill');
   private senseLabel = $('sense-label');
   private coins = $('coins');
+  private stealth = $('stealth');
+  private stealthHtml = '';
   private coinsHtml = '';
   private compass = $('compass');
   private feed = $('feed');
@@ -83,6 +86,16 @@ export class Hud {
     const cd = senseCooldown(me.skills);
     this.sense.style.width = `${(1 - me.senseCooldown / cd) * 100}%`;
     this.senseLabel.textContent = me.senseCooldown > 0 ? `Sixth sense ${Math.ceil(me.senseCooldown)}s` : 'Sixth sense ready (Q)';
+    // How hidden you are while sneaking.
+    let stealth = '';
+    if (me.sneaking && me.seenWithin !== null) {
+      const where = me.cover === 'bush' ? 'in a bush' : me.cover === 'tree' ? 'by a tree' : me.stillFor >= STILL_SECONDS ? 'keeping still' : 'sneaking';
+      stealth = `<span class="eye">◐</span> <b>Hidden</b>, ${where}: seen within ${Math.round(me.seenWithin * 2) / 2} m <small>(C to stop)</small>`;
+    } else if (me.sneaking) stealth = '<span class="eye">●</span> <b>Seen</b>: attacking gives you away';
+    if (stealth !== this.stealthHtml) {
+      this.stealth.innerHTML = this.stealthHtml = stealth;
+      this.stealth.style.display = stealth ? 'block' : 'none';
+    }
     const coins = `<span class="coin">◉</span> <b>${me.coins}</b> coins <small>· spend them at the shops when you are a ghost</small>`;
     if (coins !== this.coinsHtml) this.coins.innerHTML = this.coinsHtml = coins;
 
@@ -194,7 +207,7 @@ export class Hud {
       prompt = 'Hold <kbd>E</kbd> to pick';
     else {
       const threat = sim.players.find(
-        (o) => o !== me && !o.ghost && (o.item === 'sword' || o.item === 'bow') && dist(o.pos, me.pos) < 18,
+        (o) => o !== me && !o.ghost && (o.item === 'sword' || o.item === 'bow') && dist(o.pos, me.pos) < 18 && sim.canSeePlayer(me, o),
       );
       if (threat) prompt = `<span class="warn">Careful: ${escapeHtml(threat.name)} has a ${threat.item} nearby</span>`;
       else if (
@@ -473,7 +486,8 @@ export class Hud {
       ctx.fill();
     }
     for (const p of sim.players) {
-      ctx.globalAlpha = p.ghost ? 0.4 : 1;
+      if (!sim.canSeePlayer(me, p)) continue; // sneakers out of sight are not on the map either
+      ctx.globalAlpha = p.ghost ? 0.4 : p.seenWithin !== null ? 0.6 : 1;
       ctx.fillStyle = hex(p.color);
       ctx.strokeStyle = p.id === me.id ? '#000' : 'rgba(0,0,0,0.4)';
       ctx.lineWidth = (p.id === me.id ? 2 : 1) * k;

@@ -24,6 +24,7 @@ import {
   pigeonSightRange,
   senseCooldown,
   senseRange,
+  sightFactor,
   sightRange,
   sprintSpeed,
   staminaMax,
@@ -75,6 +76,23 @@ export const SHOP_RANGE = 3.5;
 export const COINS_PER_PRESTIGE = 1;
 /** Angels move faster, so they can catch up with the armed. */
 export const ANGEL_SPEED_BOOST = 1.3;
+
+// ---- sneaking ---------------------------------------------------------------------
+/**
+ * Anyone can sneak: slower, but only seen by players close by. Standing still hides
+ * you better, and better still by a tree or inside a bush. Attacking gives you away.
+ * These are the distances for a viewer with an average Sight (rank 4); see sightFactor.
+ */
+export const SNEAK_SPEED = 0.55;
+export const SNEAK_SEEN_MOVING = 12;
+export const SNEAK_SEEN_STILL = 6;
+export const SNEAK_SEEN_TREE = 4;
+export const SNEAK_SEEN_BUSH = 2.5;
+/** Standing still counts after this long. */
+export const STILL_SECONDS = 0.6;
+/** Within this of a trunk's edge counts as near a tree. */
+export const TREE_COVER = 1.5;
+export type Cover = 'bush' | 'tree';
 
 /**
  * Sword combo: a slash from the right, a backhand from the left, then an overhead
@@ -179,6 +197,8 @@ export interface PlayerInput {
   aimY?: number;
   /** Optional facing override (radians). */
   face?: number;
+  /** Held: sneak (slower, and only seen up close). */
+  sneak?: boolean;
   /** Pressed this tick, at a shop: buy this item (and put it on). */
   buy?: string;
   /** Pressed this tick, at a shop: put on this item you own, or take it off if you wear it. */
@@ -220,6 +240,13 @@ export interface Player {
   stamina: number;
   exhausted: boolean;
   sprinting: boolean;
+  sneaking: boolean;
+  /** How long the player has been standing still. */
+  stillFor: number;
+  /** Cover the player is in (only counts while sneaking and standing still). */
+  cover: Cover | null;
+  /** Others see this player only within this many meters (for an average Sight); null: from anywhere. */
+  seenWithin: number | null;
   senseCooldown: number;
   /** Flower revealed by Sixth sense, until the given sim time. */
   sense: { flowerId: number | null; until: number } | null;
@@ -553,6 +580,10 @@ export class Sim {
       stamina: staminaMax(p.skills),
       exhausted: false,
       sprinting: false,
+      sneaking: false,
+      stillFor: 0,
+      cover: null,
+      seenWithin: null,
       senseCooldown: 0,
       sense: null,
       pickTarget: null,
@@ -718,6 +749,41 @@ export class Sim {
     return dist(p.pos, f.pos) <= range;
   }
 
+  /**
+   * Whether a viewer can see another player. Sneakers are seen only up close; better
+   * Sight spots them from a bit further. Ghosts and yourself are always seen.
+   */
+  canSeePlayer(viewer: Player, q: Player): boolean {
+    if (q === viewer || q.ghost || q.seenWithin === null) return true;
+    return dist(viewer.pos, q.pos) <= q.seenWithin * sightFactor(viewer.skills);
+  }
+
+  /** The cover at a spot: inside a bush, or close to a tree trunk. */
+  coverAt(pos: Vec2): Cover | null {
+    if (this.world.bushesNear(pos, 3).some((b) => dist(b.pos, pos) <= b.radius)) return 'bush';
+    if (this.world.treesNear(pos, 5).some((t) => dist(t.pos, pos) <= t.trunkRadius + TREE_COVER)) return 'tree';
+    return null;
+  }
+
+  /** Works out from how far a player can be seen, after they moved this step. */
+  private updateStealth(p: Player, dt: number) {
+    const still = len(p.vel) < 0.3 && len(p.input.move) < 0.05;
+    p.stillFor = still ? p.stillFor + dt : 0;
+    // Swinging, drawing a bow or raising a shield gives you away.
+    if (!p.sneaking || p.ghost || p.action) {
+      p.cover = null;
+      p.seenWithin = null;
+      return;
+    }
+    if (p.stillFor < STILL_SECONDS) {
+      p.cover = null;
+      p.seenWithin = SNEAK_SEEN_MOVING;
+      return;
+    }
+    p.cover = this.coverAt(p.pos);
+    p.seenWithin = p.cover === 'bush' ? SNEAK_SEEN_BUSH : p.cover === 'tree' ? SNEAK_SEEN_TREE : SNEAK_SEEN_STILL;
+  }
+
   isBlocking(p: Player): boolean {
     return p.action?.kind === 'block' && p.action.end > this.time;
   }
@@ -802,7 +868,8 @@ export class Sim {
     const moving = len(move) > 0.05;
     const max = staminaMax(p.skills);
     if (p.exhausted && p.stamina >= Math.min(1, max)) p.exhausted = false;
-    p.sprinting = input.sprint && moving && !p.exhausted && p.stamina > 0 && !p.ghost;
+    p.sneaking = !!input.sneak && !p.ghost;
+    p.sprinting = input.sprint && !p.sneaking && moving && !p.exhausted && p.stamina > 0 && !p.ghost;
     if (p.sprinting) {
       p.stamina = Math.max(0, p.stamina - dt);
       if (p.stamina === 0) p.exhausted = true;
@@ -811,7 +878,7 @@ export class Sim {
     }
     // Picking means crouching: slow walk only. Swinging, drawing and blocking slow you too.
     const picking = p.pickTarget !== null;
-    let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : WALK_SPEED;
+    let speed = picking ? 1.2 : p.sprinting ? sprintSpeed(p.skills) : p.sneaking ? WALK_SPEED * SNEAK_SPEED : WALK_SPEED;
     // An angel is quick, but walks at normal speed behind a raised shield.
     if (p.item === 'shield' && p.action?.kind !== 'block') speed *= ANGEL_SPEED_BOOST;
     if (p.action && p.action.kind !== 'block') speed *= 0.5;
@@ -826,6 +893,7 @@ export class Sim {
     p.vel = add(p.vel, scale(sub(desired, p.vel), k));
     this.moveBy(p, scale(p.vel, dt));
     if (input.face === undefined && !p.action && len(p.vel) > 0.4) p.facing = heading(p.vel);
+    this.updateStealth(p, dt);
   }
 
   /** Moves a player, sliding along stream banks instead of walking into the water. */
@@ -1196,6 +1264,9 @@ export class Sim {
     q.pickProgress = 0;
     q.sense = null;
     q.sprinting = false;
+    q.sneaking = false;
+    q.seenWithin = null;
+    q.cover = null;
     q.stats.deaths++;
     let bonus = '';
     if (by) {
