@@ -16,12 +16,20 @@ import {
   SWORD_RANGE,
   Sim,
   TOTEM_RANGE,
+  SHOP_RANGE,
+  Shop,
   Totem,
   emptyInput,
   pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
 import { sightRange } from './skills';
+import { COSMETICS } from './cosmetics';
+
+/** A ghost bot visits a shop when it is roughly on the way to a revival totem: at most this many meters out of its way. */
+const SHOP_DETOUR = 30;
+/** And gives up on shopping after this long. */
+const SHOP_PATIENCE = 20;
 
 /**
  * AI players.
@@ -98,6 +106,9 @@ export class BotBrain {
   /** The revival totem a ghost is walking to. */
   reviveTarget: number | null = null;
   private revivePos: Vec2 | null = null;
+  /** Whether this ghost has been shopping already (or decided not to), until it is alive again. */
+  private shopped = false;
+  private shopTarget: { shop: Shop; item: string; until: number } | null = null;
   /** How many others are at or headed for a place (set by the director). */
   crowd: (key: string, self: BotBrain) => number = () => 0;
   /** Who it is after during a quest. */
@@ -184,6 +195,10 @@ export class BotBrain {
 
   private chooseMode(): Mode {
     const p = this.player;
+    if (!p.ghost) {
+      this.shopped = false;
+      this.shopTarget = null;
+    }
     if (p.ghost) {
       this.goal = null; // after reviving, choose afresh from where the revival happened
       return 'ghost';
@@ -493,6 +508,7 @@ export class BotBrain {
   private revive(input: PlayerInput) {
     const sim = this.sim;
     const p = this.player;
+    if (this.goShopping(input)) return;
     // Pick one revival totem, the nearer the likelier, and keep going there until it moves away.
     let t = this.reviveTarget !== null ? sim.totems.find((x) => x.id === this.reviveTarget) : undefined;
     if (!t || !this.revivePos || dist(t.pos, this.revivePos) > 0.5) {
@@ -504,6 +520,40 @@ export class BotBrain {
     const d = dist(p.pos, t.pos);
     if (d > TOTEM_RANGE - 0.5) this.moveTo(input, t.pos, false);
     else input.interact = true;
+  }
+
+  /**
+   * Dead is when you go shopping: a ghost with coins to spare walks to a nearby shop
+   * first and buys something it does not have yet, preferably for a slot it has free.
+   * Returns whether it is busy shopping.
+   */
+  private goShopping(input: PlayerInput): boolean {
+    const sim = this.sim;
+    const p = this.player;
+    if (this.shopped) return false;
+    if (!this.shopTarget) {
+      this.shopped = true; // decide once per death
+      const shop = sim.shops.reduce<Shop | undefined>((a, s) => (!a || dist(p.pos, s.pos) < dist(p.pos, a.pos) ? s : a), undefined);
+      if (!shop) return false;
+      const revive = sim.totems.filter((t) => t.kind === 'revive');
+      const toTotem = (from: Vec2) => Math.min(Infinity, ...revive.map((t) => dist(from, t.pos)));
+      if (dist(p.pos, shop.pos) + toTotem(shop.pos) > toTotem(p.pos) + SHOP_DETOUR) return false;
+      const affordable = COSMETICS.filter((c) => !p.owned.includes(c.id) && sim.priceFor(p, c.id) <= p.coins);
+      if (!affordable.length) return false;
+      const free = affordable.filter((c) => !p.outfit[c.slot]);
+      const pool = free.length ? free : affordable;
+      this.shopTarget = { shop, item: this.rng.pick(pool).id, until: sim.time + SHOP_PATIENCE };
+      this.shopped = false;
+    }
+    const { shop, item } = this.shopTarget;
+    if (p.owned.includes(item) || sim.priceFor(p, item) > p.coins || sim.time > this.shopTarget.until) {
+      this.shopTarget = null;
+      this.shopped = true;
+      return false;
+    }
+    if (dist(p.pos, shop.pos) > SHOP_RANGE - 0.8) this.moveTo(input, shop.pos, false);
+    else input.buy = item;
+    return true;
   }
 
   /** A random revival totem, weighted by 1 / distance² (and less if other ghosts already head there). */

@@ -1,6 +1,7 @@
 import { AIDirector, Personality } from './ai';
 import { Rng, v } from './math';
-import { HUNT_SPOTS, Player, Sim, TOTEM_COUNTS } from './sim';
+import { HUNT_SPOTS, Player, SHOP_COUNT, Sim, TOTEM_COUNTS } from './sim';
+import { Wardrobe } from './cosmetics';
 import { Skills } from './skills';
 
 export interface BotProfile {
@@ -120,6 +121,7 @@ export function worldOptionsFor(bots: number) {
   return {
     huntSpots: HUNT_SPOTS,
     totems: { ...TOTEM_COUNTS, revive: 5 + Math.floor(bots / 8) },
+    shops: SHOP_COUNT + Math.floor(bots / 30),
   };
 }
 
@@ -128,6 +130,8 @@ export interface SetupOptions {
   humanSkills: Skills;
   /** How many AI players: the named six first, then generated ones. */
   bots: number;
+  /** The human's coins and clothes from earlier games. */
+  wardrobe?: Wardrobe;
 }
 
 export function populate(sim: Sim, ai: AIDirector, opts: SetupOptions): Player {
@@ -138,6 +142,7 @@ export function populate(sim: Sim, ai: AIDirector, opts: SetupOptions): Player {
     skills: opts.humanSkills,
     isHuman: true,
     pos: { ...sp },
+    wardrobe: opts.wardrobe,
   });
   botProfiles(Math.min(MAX_BOTS, opts.bots)).forEach((b, i) => {
     // Anywhere on dry land across the map, so the start is not crowded.
