@@ -6,6 +6,8 @@ import {
   ARROW_SPEED,
   Arrow,
   BOW_DRAW,
+  BallField,
+  BALL_RESERVE,
   CATAPULT_DRAW,
   Flower,
   PICK_TIME,
@@ -92,6 +94,15 @@ interface HuntMarker {
   boundary: THREE.Mesh | null;
   arenaId: number;
 }
+
+/** A keep-up ball in flight and its shadow on the ground. */
+interface BallView {
+  ball: THREE.Group;
+  shadow: THREE.Mesh;
+}
+
+/** Keep-up posts: violet when free, magenta during a rally, grey while resting. */
+const KEEPUP_COLORS = { free: 0xb388ff, rally: 0xff4fd8, rest: 0x999999 };
 
 interface TotemView {
   group: THREE.Group;
@@ -290,6 +301,10 @@ export class WorldView {
   private flowers = new Map<number, FlowerView>();
   private sun!: THREE.DirectionalLight;
   private markers: HuntMarker[] = [];
+  private fieldMarkers: HuntMarker[] = [];
+  /** The balls piled on each keep-up post: one goes each time the post hands one out. */
+  private fieldPiles: THREE.Object3D[][] = [];
+  private ballViews: BallView[] = [];
   private totemViews = new Map<number, TotemView>();
   private arrowViews: THREE.Group[] = [];
   private pigeonViews = new Map<number, PigeonView>();
@@ -661,6 +676,58 @@ export class WorldView {
     return { group, ring, band, sway, beacon, boundary: null, arenaId: -1 };
   }
 
+  /**
+   * A keep-up post: the game totem's pedestal, with its reserve of beach balls piled on top
+   * in a rim (7, then 4, then 1). The pile shrinks as the post hands balls out.
+   */
+  private buildFieldMarker(): HuntMarker {
+    const m = this.buildMarker('flowers');
+    m.sway.clear();
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 28), lambert(0x8a5a2e));
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.06;
+    m.sway.add(rim);
+    const r = 0.21;
+    const spots: [number, number, number][] = [[0, r, 0]];
+    for (let k = 0; k < 6; k++) spots.push([Math.sin((k * Math.PI) / 3) * 0.42, r, Math.cos((k * Math.PI) / 3) * 0.42]);
+    for (let k = 0; k < 4; k++) spots.push([Math.sin((k + 0.5) * (Math.PI / 2)) * 0.24, r + 0.3, Math.cos((k + 0.5) * (Math.PI / 2)) * 0.24]);
+    spots.push([0, r + 0.58, 0]);
+    const pile = spots.slice(0, BALL_RESERVE).map(([x, y, z], k) => {
+      const ball = this.makeBall(r);
+      ball.position.set(x, y, z);
+      ball.rotation.set(k * 1.3, k * 0.7, 0);
+      m.sway.add(ball);
+      return ball;
+    });
+    this.fieldPiles.push(pile);
+    return m;
+  }
+
+  /** A beach ball: coloured segments around a white core. */
+  private makeBall(r: number): THREE.Group {
+    const g = new THREE.Group();
+    const colors = [0xff5252, 0xffffff, 0x40c4ff, 0xffffff, 0xffd740, 0xffffff];
+    colors.forEach((c, i) => {
+      const seg = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 12, 10, (i / colors.length) * Math.PI * 2, (Math.PI * 2) / colors.length),
+        lambert(c),
+      );
+      g.add(seg);
+    });
+    return g;
+  }
+
+  private makeBallView(): BallView {
+    const ball = this.makeBall(0.3);
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.35, 20),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    this.scene.add(ball, shadow);
+    return { ball, shadow };
+  }
+
   /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
   private placeMarker(m: HuntMarker, a: Arena) {
     if (m.arenaId === a.id) return;
@@ -1023,7 +1090,7 @@ export class WorldView {
         });
       }
       const at = this.near(p.pos);
-      pv.root.position.set(at.x, w.groundAt(p.pos), at.z);
+      pv.root.position.set(at.x, w.groundAt(p.pos) + (p.jumpY ?? 0), at.z);
       // Turn and change pace smoothly: AI steering adjusts many times a second, and
       // drawing every small change made heads and bodies stutter.
       pv.yaw += angleDiff(p.facing, pv.yaw) * Math.min(1, dt * (p.action ? 25 : 12));
@@ -1140,6 +1207,41 @@ export class WorldView {
       m.sway.rotation.x = Math.sin(time * 1.1 + i * 2) * 0.04;
     });
 
+    // Keep-up fields: the post, the edge of the field, and the balls with their shadows (nothing marks where they come down: read the flight).
+    while (this.fieldMarkers.length < sim.fields.length) this.fieldMarkers.push(this.buildFieldMarker());
+    const balls = sim.fields.flatMap((f: BallField) => f.balls);
+    while (this.ballViews.length < balls.length) this.ballViews.push(this.makeBallView());
+    sim.fields.forEach((f: BallField, i) => {
+      const m = this.fieldMarkers[i];
+      this.placeMarker(m, f.arena);
+      // Drawn at the copy nearest to the camera, since the map wraps around.
+      const fc = this.near(f.arena.center);
+      m.group.position.set(fc.x, w.terrainAt(fc.x, fc.z), fc.z);
+      m.boundary!.position.set(fc.x, 0, fc.z);
+      const color = f.balls.length ? KEEPUP_COLORS.rally : f.reserve > 0 ? KEEPUP_COLORS.free : KEEPUP_COLORS.rest;
+      for (const o of [m.ring, m.band, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
+      (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 2);
+      // What is left of the reserve, the top of the pile going first.
+      this.fieldPiles[i].forEach((ball, k) => (ball.visible = k < f.reserve));
+      m.sway.rotation.z = Math.sin(time * 1.6 + i) * 0.04;
+      const dm = dist(me.pos, f.arena.center);
+      (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
+    });
+    this.ballViews.forEach((bv, i) => {
+      const b = balls[i];
+      bv.ball.visible = bv.shadow.visible = !!b;
+      if (!b) return;
+      const bp = this.near(b.pos);
+      bv.ball.position.set(bp.x, b.y, bp.z);
+      bv.ball.rotation.set(time * 3, time * 2, 0);
+      const ground = w.groundAt(b.pos);
+      bv.shadow.position.set(bp.x, ground + 0.06, bp.z);
+      const above = Math.max(0, b.y - ground);
+      bv.shadow.scale.setScalar(1 + above * 0.08);
+      (bv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.08, 0.35 - above * 0.03);
+    });
+
     // Pigeon shoot spots: blue when free, orange while a shoot runs, grey while resting.
     while (this.shootMarkers.length < sim.ranges.length) this.shootMarkers.push(this.buildMarker('pigeons'));
     this.shootMarkers.forEach((m, i) => {
@@ -1232,6 +1334,8 @@ export class WorldView {
       if (e.type === 'disarm') this.burst(e.at, y + 1.2, [0xffd54a, 0xfff2b0, 0xff8fa3, 0x8fd3ff], 40, 6, 9);
       else if (e.type === 'kill') this.burst(e.at, y + 0.9, [0xdff6ff, 0xffffff], 24, 2.2, -1.5);
       else if (e.type === 'block') this.burst(e.at, y + 1.1, [0xfff2b0], 10, 4, 6);
+      else if (e.type === 'pass') this.burst(e.at, y + 2, [0xff5252, 0x40c4ff, 0xffd740, 0xffffff], 14, 3, 5);
+      else if (e.type === 'drop') this.burst(e.at, y + 0.2, [0x8a6a42, 0x6b5b3a], 10, 2, 8);
       else if (e.type === 'pigeon') this.burst(e.at, e.y ?? y + 4, [0xffffff, 0xcfd6df, 0x9aa3b0], 22, 2.5, 3);
     }
     for (let i = this.particles.length - 1; i >= 0; i--) {

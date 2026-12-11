@@ -48,7 +48,7 @@ export const PRESTIGE_PER_FLOWER = 10;
 export const ABANDON_SECONDS = 15;
 export const ARENA_REST_SECONDS = 3;
 /** How many flower hunt spots exist at once. Each moves after its hunt ends. */
-export const HUNT_SPOTS = 12;
+export const HUNT_SPOTS = 6;
 
 // ---- totems, quests and combat ------------------------------------------------
 export const TOTEM_RANGE = 2.5;
@@ -122,7 +122,7 @@ export const BASH_RANGE = 0.6;
 
 // ---- pigeon shoots --------------------------------------------------------------
 /** How many pigeon shoot spots exist at once. Each moves after its shoot ends. */
-export const SHOOT_SPOTS = 3;
+export const SHOOT_SPOTS = 6;
 export const SHOOT_DURATION = 75;
 export const PIGEONS_PER_SHOOT = 18;
 /** A pigeon sitting in a tree is the easy shot; one in flight pays far more. */
@@ -152,6 +152,60 @@ export const HIGH_SHOT_MIN_RANGE = 2;
 /** A borrowed catapult is handed back when you walk this far out of the shoot area. */
 export const CATAPULT_LEASH = 6;
 
+// ---- keep-up ---------------------------------------------------------------------
+/**
+ * Keep-up: balls must be kept in the air. You touch a ball only by jumping into it, one
+ * ball per jump, and it flies on where you face, too far to reach yourself, so scoring
+ * always takes someone else to catch it. A post holds a reserve of balls and hands them
+ * out one at a time; a crowd can keep several up at once. An empty post moves elsewhere.
+ */
+export const BALL_FIELDS = 6;
+/** Radius of the open ground around a keep-up post. */
+export const BALL_FIELD_RADIUS = 13;
+/** How far a touched ball flies before it comes down to catching height. */
+export const BALL_PASS_DIST = 12;
+/** Seconds from a touch until the ball is back at catching height (for a ball sent the full pass distance). */
+export const BALL_FLIGHT = 1.9;
+export const BALL_GRAVITY = 8;
+/**
+ * A bounce is never quite clean: it veers up to this many radians off the facing,
+ * and flies up to this share shorter or longer, so the catcher has to read it.
+ */
+export const BALL_SCATTER_ANGLE = 0.4;
+export const BALL_SCATTER_DIST = 0.33;
+/** Height above the ground where a ball comes down to be caught (by someone jumping). */
+export const BALL_CATCH_HEIGHT = 1.8;
+/**
+ * A falling ball within this height above the feet and this horizontal distance touches a
+ * player, but only one in the air (at least JUMP_MIN_HEIGHT up), and only one ball per jump.
+ */
+export const BALL_REACH = 2.6;
+export const JUMP_MIN_HEIGHT = 0.25;
+export const BALL_TOUCH_RADIUS = 0.7;
+export const BALL_SERVE_RANGE = 2.4;
+/**
+ * Every catch pays the passer and the catcher alike. Consecutive catches multiply it,
+ * capped so long rallies by good players do not run away with Prestige.
+ */
+export const PRESTIGE_PER_PASS = 10;
+export const MAX_STREAK_MULTIPLIER = 3;
+/** Balls a post holds. When they are all used up, the post moves somewhere else. */
+export const BALL_RESERVE = 12;
+/** Seconds between two balls from the same post. */
+export const BALL_DISPENSE_DELAY = 1.2;
+/** A tossed ball comes down this far in front of whoever asked for it, this long after. */
+export const BALL_TOSS_DIST = 1.2;
+export const BALL_TOSS_TIME = 1.1;
+/**
+ * Jumping (Space): about a meter high and 0.7 s in the air; it costs a little stamina.
+ * A higher jump also reaches a ball before someone else does.
+ */
+export const JUMP_SPEED = 5.5;
+export const JUMP_GRAVITY = 16;
+export const JUMP_STAMINA = 0.35;
+/** The highest a jump gets you, in meters. */
+export const JUMP_HEIGHT = (JUMP_SPEED * JUMP_SPEED) / (2 * JUMP_GRAVITY);
+
 export type TotemKind = 'devil' | 'angel' | 'revive';
 export type Item = 'sword' | 'bow' | 'shield' | 'catapult';
 export type Sport = 'flowers' | 'pigeons';
@@ -169,6 +223,8 @@ export interface PlayerInput {
   sense: boolean;
   /** Pressed this tick: attack with the weapon, or raise the shield. */
   use: boolean;
+  /** Pressed this tick: jump. */
+  jump?: boolean;
   /** Held down: keep the shield raised for as long as it is held. */
   hold?: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
@@ -241,11 +297,46 @@ export interface Player {
   readyAt: number;
   /** Cannot be hit until this time (just revived). */
   safeUntil: number;
+  /** Height of a jump above the ground, and its vertical speed (both 0 when standing). */
+  jumpY: number;
+  jumpVy: number;
+  /** Whether this jump already touched a ball: one ball per jump. */
+  jumpTouched: boolean;
   /** The last sword strike of a combo, and until when the next press continues it. */
   combo: { step: number; until: number } | null;
   stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number; pigeons: number };
   input: PlayerInput;
 }
+
+export interface Ball {
+  id: number;
+  pos: Vec2;
+  /** Height above sea level. */
+  y: number;
+  vel: Vec2;
+  vy: number;
+  /** Who touched it last: they cannot touch it again until someone else has. -1 for a ball just tossed out. */
+  lastTouch: number;
+  /** Catches in a row so far; the next catch pays ballMultiplier(streak) times. */
+  streak: number;
+  /** Where it comes down to catching height, worked out when it was touched. */
+  target: Vec2;
+  /** Prestige earned in this rally, per player id. */
+  earned: Record<number, number>;
+}
+
+/** A keep-up post with open ground around it, and the balls in the air there. */
+export interface BallField {
+  arena: Arena;
+  balls: Ball[];
+  /** Balls the post has left to hand out. */
+  reserve: number;
+  /** The post can hand out the next ball from this time. */
+  freeAt: number;
+}
+
+/** ×1 for the first catch, ×2 for the second, then ×3 for every catch after that. */
+export const ballMultiplier = (streak: number) => Math.min(streak + 1, MAX_STREAK_MULTIPLIER);
 
 export type FlowerState = 'growing' | 'picked' | 'trampled' | 'withered';
 
@@ -395,6 +486,7 @@ export interface GameResult {
 
 export type EventKind = 'info' | 'good' | 'bad';
 export type EventType =
+  | 'post'
   | 'claim'
   | 'pick'
   | 'trample'
@@ -411,6 +503,9 @@ export type EventType =
   | 'kill'
   | 'disarm'
   | 'revive'
+  | 'serve'
+  | 'pass'
+  | 'drop'
   | 'sling'
   | 'pigeon'
   | 'flush'
@@ -460,6 +555,8 @@ export class Sim {
   readonly ranges: ShootSpot[] = [];
   readonly pigeons: Pigeon[] = [];
   readonly totems: Totem[] = [];
+  /** Keep-up fields. A post moves somewhere else when its balls run out. */
+  readonly fields: BallField[] = [];
   /** Shop stalls, seen only by ghosts. They stay where they are. */
   readonly shops: Shop[] = [];
   readonly arrows: Arrow[] = [];
@@ -478,7 +575,7 @@ export class Sim {
   constructor(
     readonly world: World,
     seed = 1,
-    opts: { huntSpots?: number; shootSpots?: number; totems?: Partial<Record<TotemKind, number>>; shops?: number } = {},
+    opts: { huntSpots?: number; shootSpots?: number; ballFields?: number; totems?: Partial<Record<TotemKind, number>>; shops?: number } = {},
   ) {
     this.rng = new Rng(seed);
     const first = world.firstArena;
@@ -494,6 +591,13 @@ export class Sim {
     for (let i = 0; i < shoots; i++) {
       const a = i === 0 ? this.findShootSite(world.spawnPoint, 40, 130) : this.findShootSite(v(0, 0), 0, world.halfSize * 1.4);
       if (a) this.ranges.push({ arena: a, game: null, freeAt: 0 });
+    }
+    // Keep-up fields draw from their own random numbers, so hunts and totems come out as without them.
+    const fieldRng = new Rng(seed * 7919 + 17);
+    for (let i = 0; i < (opts.ballFields ?? BALL_FIELDS); i++) {
+      // The first field is not too far from the start.
+      const a = this.findFieldSite(fieldRng, i === 0 ? world.spawnPoint : undefined);
+      if (a) this.fields.push({ arena: a, balls: [], reserve: BALL_RESERVE, freeAt: 0 });
     }
     const counts = { ...TOTEM_COUNTS, ...opts.totems };
     for (const kind of ['revive', 'devil', 'angel'] as TotemKind[]) {
@@ -567,6 +671,9 @@ export class Sim {
       action: null,
       readyAt: 0,
       safeUntil: 0,
+      jumpY: 0,
+      jumpVy: 0,
+      jumpTouched: false,
       combo: null,
       stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0, pigeons: 0 },
       input: emptyInput(),
@@ -745,6 +852,7 @@ export class Sim {
     for (const p of [...this.players]) this.stepPlayer(p, dt);
     this.stepPigeons();
     this.stepArrows(dt);
+    for (const f of this.fields) this.stepField(f, dt);
     this.resolveCollisions();
     // The map wraps around: whoever walked off one edge comes back in at the other.
     for (const p of this.players) p.pos = wrap(p.pos);
@@ -757,6 +865,7 @@ export class Sim {
     for (const p of this.players) {
       p.input.sense = false;
       p.input.use = false;
+      p.input.jump = false;
       p.input.buy = undefined;
       p.input.wear = undefined;
     }
@@ -776,15 +885,19 @@ export class Sim {
     if (input.face !== undefined && !p.action) p.facing = input.face;
     if (input.sense && !p.ghost) this.useSense(p);
     if (input.use) this.use(p, input);
+    this.stepJump(p, input, dt);
     if (input.buy) this.buy(p, input.buy);
     if (input.wear) this.wear(p, input.wear);
 
     // Interact: revive or take a quest at a totem, start a hunt or a shoot, borrow a catapult, otherwise pick.
     const totem = input.interact ? this.usableTotem(p) : undefined;
     const spot = input.interact && p.pickTarget === null ? this.claimable(p) : undefined;
+    const field = input.interact && !totem && !spot ? this.servable(p) : undefined;
     const range = input.interact && !totem && !spot && p.pickTarget === null ? this.rangeMarker(p) : undefined;
     if (totem) {
       this.useTotem(p, totem);
+    } else if (field) {
+      this.serve(field, p);
     } else if (spot) {
       this.startGame(spot, p);
     } else if (range) {
@@ -931,7 +1044,7 @@ export class Sim {
   }
 
   private resolveCollisions() {
-    const markers = [...this.hunts, ...this.ranges].map((h) => ({ pos: h.arena.center, radius: 0.6 }));
+    const markers = [...this.hunts, ...this.ranges, ...this.fields].map((h) => ({ pos: h.arena.center, radius: 0.6 }));
     const totems = this.totems.filter((t) => t.readyAt <= this.time).map((t) => ({ pos: t.pos, radius: 0.55 }));
     for (const p of this.players) {
       for (const o of [...this.world.obstaclesNear(p.pos, PLAYER_RADIUS), ...markers, ...totems]) {
@@ -1029,7 +1142,7 @@ export class Sim {
         ? wrap(add(near, scale(fromHeading(this.rng.range(0, Math.PI * 2)), this.rng.range(20, 60))))
         : v(this.rng.range(-lim, lim), this.rng.range(-lim, lim));
       if (w.blocked(c) || w.streamDistAt(c) < 4 || w.obstaclesNear(c, 2).length > 0) continue;
-      if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
+      if ([...this.hunts, ...this.fields].some((h) => dist(c, h.arena.center) < h.arena.radius + 6)) continue;
       if (this.ranges.some((r) => dist(c, r.arena.center) < r.arena.radius * 0.6)) continue;
       if (!relax && this.totems.some((t) => dist(c, t.pos) < 25)) continue;
       if (!relax && this.shops.some((s) => dist(c, s.pos) < 12)) continue;
@@ -1230,6 +1343,214 @@ export class Sim {
     this.log('disarm', `${by.name} disarmed ${q.name}${bonus}!`, 'good', [by.id, q.id], q.pos);
   }
 
+  // ---- keep-up ------------------------------------------------------------------
+
+  /** The keep-up field whose post the player stands at, if it can hand out a ball now. */
+  servable(p: Player): BallField | undefined {
+    if (p.ghost) return undefined;
+    return this.fields.find(
+      (f) => f.reserve > 0 && this.time >= f.freeAt && dist(p.pos, f.arena.center) <= BALL_SERVE_RANGE,
+    );
+  }
+
+  /** The keep-up field a player is on (with some margin), if any. */
+  fieldOf(p: Player): BallField | undefined {
+    if (p.ghost) return undefined;
+    return this.fields.find((f) => dist(p.pos, f.arena.center) <= f.arena.radius + 4);
+  }
+
+  /** A jump: up from the ground, back down under gravity. Only from standing on the ground. */
+  private stepJump(p: Player, input: PlayerInput, dt: number) {
+    if (input.jump && !p.ghost && p.jumpY === 0 && p.jumpVy === 0 && p.stamina >= JUMP_STAMINA) {
+      p.jumpVy = JUMP_SPEED;
+      p.jumpTouched = false;
+      p.stamina -= JUMP_STAMINA;
+      p.pickTarget = null;
+      p.pickProgress = 0;
+    }
+    if (p.jumpY > 0 || p.jumpVy > 0) {
+      p.jumpY += p.jumpVy * dt - 0.5 * JUMP_GRAVITY * dt * dt;
+      p.jumpVy -= JUMP_GRAVITY * dt;
+      if (p.jumpY <= 0 || p.ghost) {
+        p.jumpY = 0;
+        p.jumpVy = 0;
+      }
+    }
+  }
+
+  /** Whether a player may touch the ball now: alive, and not the one who touched it last. */
+  canTouch(p: Player, b: Ball): boolean {
+    return !p.ghost && p.id !== b.lastTouch;
+  }
+
+  /**
+   * The post tosses a ball up, to come down just in front of whoever asked for it:
+   * they jump into it to send it on. Its first touch pays nothing; the catch after it does.
+   */
+  private serve(f: BallField, p: Player) {
+    const c = f.arena.center;
+    const from = { ...c };
+    const y = this.world.groundAt(c) + 2.2;
+    const target = wrap(add(p.pos, scale(fromHeading(p.facing), BALL_TOSS_DIST)));
+    const ty = this.world.groundAt(target) + BALL_CATCH_HEIGHT;
+    const T = BALL_TOSS_TIME;
+    const ball: Ball = {
+      id: this.nextBallId++,
+      pos: from,
+      y,
+      vel: scale(sub(target, from), 1 / T),
+      vy: (ty - y + 0.5 * BALL_GRAVITY * T * T) / T,
+      lastTouch: -1,
+      streak: 0,
+      target,
+      earned: {},
+    };
+    f.balls.push(ball);
+    f.reserve--;
+    f.freeAt = this.time + BALL_DISPENSE_DELAY;
+    p.pickTarget = null;
+    p.pickProgress = 0;
+    this.log('serve', `${p.name} got a keep-up ball (${f.reserve} left)`, 'info', [p.id], c);
+  }
+  private nextBallId = 1;
+
+  /**
+   * Sends the ball from a point toward a heading, to come down about BALL_PASS_DIST away.
+   * The bounce scatters a little in direction and distance; the horizontal speed stays
+   * the same, so a longer bounce also stays in the air longer.
+   */
+  private launch(b: Ball, from: Vec2, facing: number) {
+    const dir = fromHeading(facing + this.rng.range(-BALL_SCATTER_ANGLE, BALL_SCATTER_ANGLE));
+    const d = BALL_PASS_DIST * (1 + this.rng.range(-BALL_SCATTER_DIST, BALL_SCATTER_DIST));
+    const target = wrap(add(from, scale(dir, d)));
+    const ty = this.world.groundAt(target) + BALL_CATCH_HEIGHT;
+    const T = BALL_FLIGHT * (d / BALL_PASS_DIST);
+    b.pos = { ...from };
+    b.vel = scale(dir, d / T);
+    b.vy = (ty - b.y + 0.5 * BALL_GRAVITY * T * T) / T;
+    b.target = target;
+  }
+
+  private stepField(f: BallField, dt: number) {
+    for (const b of [...f.balls]) this.stepBall(f, b, dt);
+    // An empty post moves somewhere else, with a full reserve.
+    if (f.reserve <= 0 && f.balls.length === 0) {
+      const a = this.findFieldSite(this.rng);
+      if (!a) return;
+      const from = f.arena.center;
+      f.arena = a;
+      f.reserve = BALL_RESERVE;
+      f.freeAt = this.time + BALL_DISPENSE_DELAY;
+      this.log('post', `A keep-up post ran out of balls and moved ${Math.round(dist(from, a.center))} m`, 'info', [], a.center);
+    }
+  }
+
+  private stepBall(f: BallField, b: Ball, dt: number) {
+    b.pos = wrap(add(b.pos, scale(b.vel, dt)));
+    b.y += b.vy * dt - 0.5 * BALL_GRAVITY * dt * dt;
+    b.vy -= BALL_GRAVITY * dt;
+    // A falling ball touches the nearest player who may touch it and can reach it.
+    if (b.vy < 0) {
+      let best: Player | undefined;
+      let bestD = PLAYER_RADIUS + BALL_TOUCH_RADIUS;
+      for (const p of this.players) {
+        // Only in the air, and one ball per jump.
+        if (!this.canTouch(p, b) || p.jumpY < JUMP_MIN_HEIGHT || p.jumpTouched) continue;
+        const d = dist(p.pos, b.pos);
+        if (d > bestD) continue;
+        const above = b.y - this.world.groundAt(p.pos) - p.jumpY;
+        if (above < 0.2 || above > BALL_REACH) continue;
+        best = p;
+        bestD = d;
+      }
+      if (best) {
+        best.jumpTouched = true;
+        this.catchBall(b, best);
+        return;
+      }
+    }
+    if (b.y <= this.world.groundAt(b.pos) + 0.15) this.dropBall(f, b);
+  }
+
+  /** A catch pays the passer and the catcher the same, then the ball flies on where the catcher faces. */
+  private catchBall(b: Ball, p: Player) {
+    // A ball fresh from the post: the first touch sends it on, and pays nothing yet.
+    if (b.lastTouch < 0) {
+      b.lastTouch = p.id;
+      this.launch(b, p.pos, p.facing);
+      this.log('serve', `${p.name} served a keep-up ball`, 'info', [p.id], b.pos);
+      return;
+    }
+    const passer = this.player(b.lastTouch);
+    const mult = ballMultiplier(b.streak);
+    const pts = PRESTIGE_PER_PASS * mult;
+    b.streak++;
+    p.prestige += pts;
+    b.earned[p.id] = (b.earned[p.id] ?? 0) + pts;
+    if (passer) {
+      passer.prestige += pts;
+      b.earned[passer.id] = (b.earned[passer.id] ?? 0) + pts;
+    }
+    const x = mult > 1 ? ` ×${mult}` : '';
+    this.log(
+      'pass',
+      passer ? `${passer.name} → ${p.name}: +${pts} each${x}` : `${p.name} caught the ball (+${pts})`,
+      'good',
+      passer ? [p.id, passer.id] : [p.id],
+      b.pos,
+    );
+    b.lastTouch = p.id;
+    this.launch(b, p.pos, p.facing);
+  }
+
+  private dropBall(f: BallField, b: Ball) {
+    f.balls.splice(f.balls.indexOf(b), 1);
+    const n = b.streak;
+    const others = Object.keys(b.earned).map(Number).filter((id) => id !== b.lastTouch);
+    this.log(
+      'drop',
+      n === 0 ? 'A keep-up ball dropped before anyone caught it' : `A keep-up ball dropped after ${n} catch${n === 1 ? '' : 'es'}`,
+      'info',
+      [b.lastTouch, ...others],
+      b.pos,
+    );
+  }
+
+  /** Open, dry and fairly flat ground with no trees near the post, away from hunts and other fields. */
+  private findFieldSite(rng: Rng, near?: Vec2): Arena | null {
+    const w = this.world;
+    const r = BALL_FIELD_RADIUS;
+    const lim = w.halfSize - r - 8;
+    for (let attempt = 0; attempt < 1500; attempt++) {
+      const relax = attempt > 1000;
+      const c =
+        near && attempt < 500
+          ? wrap(add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(25, 70))))
+          : v(rng.range(-lim, lim), rng.range(-lim, lim));
+      if (Math.abs(c.x) > lim || Math.abs(c.z) > lim) continue;
+      if (w.blocked(c) || w.streamDistAt(c) < r * 0.6) continue;
+      if (w.obstaclesNear(c, relax ? 3 : 6).length > 0) continue;
+      // A field is open grass: few bushes to run around.
+      if (w.bushesNear(c, r * 0.8).length > (relax ? 8 : 2)) continue;
+      let lo = Infinity;
+      let hi = -Infinity;
+      let wet = false;
+      for (let k = 0; k < 12; k++) {
+        const q = add(c, scale(fromHeading((k / 12) * Math.PI * 2), r * 0.8));
+        if (w.isWater(q)) wet = true;
+        const h = w.terrainAt(q.x, q.z);
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+      if (wet || hi - lo > (relax ? 6 : 3.5)) continue;
+      if (this.hunts.some((h) => dist(c, h.arena.center) < h.arena.radius + r + 8)) continue;
+      if (this.ranges.some((s) => dist(c, s.arena.center) < s.arena.radius + r + 8)) continue;
+      if (this.fields.some((f) => dist(c, f.arena.center) < r * 2 + 30)) continue;
+      return { id: this.nextArenaId++, center: c, radius: r };
+    }
+    return null;
+  }
+
   // ---- the flower hunts ------------------------------------------------------
 
   startGame(spot: HuntSpot, starter: Player) {
@@ -1349,7 +1670,10 @@ export class Sim {
   /** A hunt spot moves somewhere else in the landscape after its hunt. */
   moveArena(h: HuntSpot) {
     const from = h.arena;
-    const next = this.findHuntSite(from.center, 55, 120, h) ?? this.findHuntSite(from.center, 30, 220, h);
+    const next =
+      this.findHuntSite(from.center, 55, 120, h) ??
+      this.findHuntSite(from.center, 30, 220, h) ??
+      this.findHuntSite(from.center, 30, this.world.halfSize * 2.8, h);
     if (!next) return;
     h.arena = next;
     // A totem that now stands in the new hunt area moves out of the way.
@@ -1366,6 +1690,9 @@ export class Sim {
       const a = this.world.findArenaSite(this.rng, near, minDist, maxDist, this.nextArenaId);
       if (!a) return null;
       if (this.hunts.some((h) => h !== self && dist(h.arena.center, a.center) < h.arena.radius + a.radius + 15)) continue;
+      // The map is nearly full of hunt spots, so a hunt area may overlap a keep-up field;
+      // only the markers keep apart. Arenas stay open, so a rally can run through a hunt.
+      if (this.fields.some((f) => dist(f.arena.center, a.center) < 12)) continue;
       if (this.ranges.some((r) => dist(r.arena.center, a.center) < (r.arena.radius + a.radius) * 0.65)) continue;
       this.nextArenaId++;
       return a;
@@ -1646,6 +1973,8 @@ export class Sim {
       // Big shoot areas may overlap the edge of a flower hunt area, but the markers stay well apart.
       if (this.hunts.some((h) => dist(h.arena.center, a.center) < (h.arena.radius + a.radius) * 0.65)) continue;
       if (this.ranges.some((r) => r !== self && dist(r.arena.center, a.center) < r.arena.radius + a.radius + 15)) continue;
+      // A shoot needs trees and a keep-up field is open grass, so they barely overlap; keep the markers apart.
+      if (this.fields.some((f) => dist(f.arena.center, a.center) < 15)) continue;
       this.nextArenaId++;
       return a;
     }

@@ -1,14 +1,18 @@
+
 import { angleDiff, dist, heading, sub, wrapDelta } from './sim/math';
 import {
   CLAIM_RANGE,
   GameResult,
+  MAX_STREAK_MULTIPLIER,
   PRESTIGE_PER_FLOWER,
   PRESTIGE_PER_FLYING_PIGEON,
+  PRESTIGE_PER_PASS,
   PRESTIGE_PER_PIGEON,
   Player,
   ShootGame,
   Sim,
   TotemKind,
+  ballMultiplier,
   compassDir,
 } from './sim/sim';
 import { Vec2 } from './sim/math';
@@ -18,6 +22,7 @@ import { SHOP_COLOR, WorldView, escapeHtml } from './render/view';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 const TOTEM_COLORS: Record<TotemKind, string> = { devil: '#ff3b30', angel: '#ffd54a', revive: '#5ff0ff' };
+const KEEPUP_COLORS = { free: '#b388ff', rally: '#ff4fd8', rest: '#bbbbbb' };
 const SHOP = hex(SHOP_COLOR);
 const SHOOT_FREE = '#6ab7ff';
 const SHOOT_RUNNING = '#ff9f40';
@@ -140,6 +145,30 @@ export class Hud {
         `<b>Flower hunt</b> · ${fmt(g.timeLeft)} · ${remaining} flowers left` +
         ` · you picked <b>${g.picks[me.id] ?? 0}</b>` +
         (g.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - g.emptyTime)}</span>` : '');
+    } else if (sim.fieldOf(me)) {
+      const f = sim.fieldOf(me)!;
+      const left = `${f.reserve} ball${f.reserve === 1 ? '' : 's'} left at the post`;
+      // The ball that comes down soonest, of those you may touch.
+      const b = f.balls.filter((x) => x.lastTouch !== me.id).sort((x, y) => dist(x.pos, x.target) - dist(y.pos, y.target))[0];
+      if (b) {
+        const mult = ballMultiplier(b.streak);
+        const n = f.balls.length;
+        this.status.innerHTML =
+          `<b class="keepup">Keep-up</b> · ${n} ball${n === 1 ? '' : 's'} in the air · ${left}` +
+          (b.lastTouch < 0
+            ? ' · a fresh ball: <b>jump</b> into it to serve it where you look'
+            : ` · ${b.streak} catch${b.streak === 1 ? '' : 'es'} in a row, next <b>+${mult * PRESTIGE_PER_PASS}</b>` +
+              ` for the passer and the catcher${mult === MAX_STREAK_MULTIPLIER ? ' (max)' : ''}` +
+              ' · read where it comes down and <b>jump</b> into it; one ball per jump');
+      } else if (f.balls.length) {
+        this.status.innerHTML =
+          `<b class="keepup">Keep-up</b> · ${left} · <span class="warn">you touched the ball last: someone else has to catch it</span>`;
+      } else {
+        this.status.innerHTML =
+          '<b class="keepup">Keep-up</b>: get a ball at the post and <b>jump</b> into it to send it where you look, ' +
+          `too far to catch yourself. Every catch pays the passer and the catcher; catches in a row pay up to ×3. ${left}; ` +
+          'when they are gone, the post moves.';
+      }
     } else {
       const running = sim.nearestHunt(me.pos, (h) => !!h.game);
       const free = sim.nearestHunt(me.pos, (h) => !h.game && sim.time >= h.freeAt);
@@ -161,12 +190,14 @@ export class Hud {
         const parts: string[] = [];
         if (running) parts.push(`a hunt is <b>running</b> ${this.where(running.arena.center)}`);
         if (free) parts.push(`a hunt is <b>free</b> ${this.where(free.arena.center)}`);
+        const rally = this.nearestField(true);
         const shoots: string[] = [];
         if (runningShoot) shoots.push(`<b>running</b> ${this.where(runningShoot.arena.center)}`);
         else if (freeShoot) shoots.push(`<b>free</b> ${this.where(freeShoot.arena.center)}`);
         this.status.innerHTML =
           (parts.length ? 'Flower hunts: ' + parts.join(', ') + '. ' : 'New flower hunts are getting ready… ') +
           (shoots.length ? `<span class="shoot">Pigeon shoot</span>: ${shoots[0]}. ` : '') +
+          (rally ? `<span class="keepup">Keep-up</span>: a rally is on ${this.where(rally.arena.center)}. ` : '') +
           'Follow the light beams.';
       }
     }
@@ -184,6 +215,7 @@ export class Hud {
       prompt = "Press <kbd>E</kbd> for the angel's quest: a shield, and 60 seconds to disarm anyone armed";
     else if (nearQuestTotem && !me.ghost && me.quest) prompt = 'Finish your quest first';
     else if (me.ghost) prompt = sim.shopAt(me) && !this.shopOpen() ? 'Press <kbd>E</kbd> to open the shop' : '';
+    else if (sim.servable(me)) prompt = 'Press <kbd>E</kbd> for a ball, then <kbd>Space</kbd> to jump into it';
     else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
     else if (sim.rangeMarker(me))
       prompt = sim.rangeMarker(me)!.game
@@ -258,6 +290,20 @@ export class Hud {
 
   private where(c: Vec2) {
     return `${Math.round(dist(this.me.pos, c))} m ${compassDir(this.me.pos, c)}`;
+  }
+
+  private nearestField(withBall: boolean) {
+    let best;
+    let bestD = Infinity;
+    for (const f of this.sim.fields) {
+      if (withBall && !f.balls.length) continue;
+      const d = dist(this.me.pos, f.arena.center);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    return best;
   }
 
   private nearestShop() {
@@ -432,6 +478,28 @@ export class Hud {
     for (const pg of sim.pigeons) {
       if ((pg.state !== 'perched' && pg.state !== 'flying') || !sim.canSeePigeon(me, pg)) continue;
       ctx.fillRect(tx(pg.pos.x) - 1.5 * k, tz(pg.pos.z) - 1.5 * k, 3 * k, 3 * k);
+    }
+    // Keep-up fields: a round post mark, and the ball when one is in the air.
+    for (const f of sim.fields) {
+      const a = f.arena;
+      const col = f.balls.length ? KEEPUP_COLORS.rally : f.reserve > 0 ? KEEPUP_COLORS.free : KEEPUP_COLORS.rest;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2 * k;
+      ctx.beginPath();
+      ctx.arc(tx(a.center.x), tz(a.center.z), a.radius * s, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(tx(a.center.x), tz(a.center.z), 3.5 * k, 0, Math.PI * 2);
+      ctx.fill();
+      for (const b of f.balls) {
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = KEEPUP_COLORS.rally;
+        ctx.beginPath();
+        ctx.arc(tx(b.pos.x), tz(b.pos.z), 3 * k, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
     // Totems as small diamonds.
     for (const t of sim.totems) {

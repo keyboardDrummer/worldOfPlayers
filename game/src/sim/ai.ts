@@ -1,6 +1,19 @@
-import { Rng, Vec2, add, angleDiff, dist, heading, len, norm, scale, sub, v, wrapDelta } from './math';
+
+import { Rng, Vec2, add, angleDiff, dist, fromHeading, heading, len, norm, scale, sub, v, wrapDelta } from './math';
 import {
   ARROW_SPEED,
+  BALL_PASS_DIST,
+  BALL_SERVE_RANGE,
+  BALL_GRAVITY,
+  BALL_CATCH_HEIGHT,
+  BALL_REACH,
+  BALL_TOUCH_RADIUS,
+  JUMP_STAMINA,
+  JUMP_SPEED,
+  JUMP_GRAVITY,
+  JUMP_MIN_HEIGHT,
+  Ball,
+  BallField,
   BLOCK_TIME,
   CATAPULT_DRAW,
   CLAIM_RANGE,
@@ -23,7 +36,7 @@ import {
   pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
-import { sightRange } from './skills';
+import { sightRange, sprintSpeed } from './skills';
 import { COSMETICS } from './cosmetics';
 
 /** A ghost bot visits a shop when it is roughly on the way to a revival totem: at most this many meters out of its way. */
@@ -46,12 +59,13 @@ const SHOP_PATIENCE = 20;
  */
 export type Role = 'builder' | 'fighter' | 'guardian';
 
-export const ROLE_PREFERENCE: Record<Role, { hunt: number; shoot: number; devil: number; angel: number }> = {
+export const ROLE_PREFERENCE: Record<Role, { hunt: number; shoot: number; ball: number; devil: number; angel: number }> = {
   // Devil quests pay well, so everyone likes them a bit; fighters love them.
   // A pigeon shoot is about aim, which fighters like a little more than flowers.
-  builder: { hunt: 1.4, shoot: 1.1, devil: 1.3, angel: 0.9 },
-  fighter: { hunt: 1, shoot: 1.3, devil: 2.6, angel: 0.8 },
-  guardian: { hunt: 1, shoot: 1.1, devil: 1.1, angel: 1.8 },
+  // Keep-up is team play: guardians like it most, fighters least.
+  builder: { hunt: 1.4, shoot: 1.1, ball: 0.9, devil: 1.3, angel: 0.9 },
+  fighter: { hunt: 1, shoot: 1.3, ball: 0.5, devil: 2.6, angel: 0.8 },
+  guardian: { hunt: 1, shoot: 1.1, ball: 1.1, devil: 1.1, angel: 1.8 },
 };
 
 export interface Personality {
@@ -67,10 +81,12 @@ export interface Personality {
 type Goal =
   | { kind: 'hunt'; spot: HuntSpot; gameId: number | null }
   | { kind: 'shoot'; spot: ShootSpot; gameId: number | null }
-  | { kind: 'totem'; totem: Totem };
+  | { kind: 'totem'; totem: Totem }
+  | { kind: 'ball'; field: BallField };
 
-/** The crowd key of a goal: h<arena id> for a hunt spot, s<arena id> for a shoot spot, t<id> for a totem. */
-const goalKey = (g: Goal) => (g.kind === 'hunt' ? `h${g.spot.arena.id}` : g.kind === 'shoot' ? `s${g.spot.arena.id}` : `t${g.totem.id}`);
+/** The crowd key of a goal: h<arena id> for a hunt spot, s<arena id> for a shoot spot, b<arena id> for a keep-up field, t<id> for a totem. */
+const goalKey = (g: Goal) =>
+  g.kind === 'hunt' ? `h${g.spot.arena.id}` : g.kind === 'shoot' ? `s${g.spot.arena.id}` : g.kind === 'ball' ? `b${g.field.arena.id}` : `t${g.totem.id}`;
 
 /** A bot shoots pigeons from about this far: close enough to aim, far enough not to startle them. */
 const SHOOT_NEAR = 8;
@@ -78,7 +94,16 @@ const SHOOT_FAR = 13;
 /** How far a bot fires at a bird in flight. */
 const SHOOT_FLYING_MAX = 18;
 
-type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot';
+/** A bot alone at a keep-up field with no ball gives up after this long. */
+const LONELY_SECONDS = 8;
+/** How far off (m) a bot with Sight 0 may guess where a keep-up ball comes down. */
+export const KEEPUP_JUDGE_ERROR = 1.6;
+/** The share of a bot's misjudgement left when the ball is about to come down. */
+export const KEEPUP_REREAD = 0.6;
+/** How much earlier than the last possible moment a bot with sharp reflexes jumps (seconds, on top of a little chance). */
+export const KEEPUP_JUMP_MARGIN = 0.06;
+
+type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'ball';
 
 const CELL = 6;
 const THINK_INTERVAL = 0.2;
@@ -111,6 +136,8 @@ export class BotBrain {
   private shopTarget: { shop: Shop; item: string; until: number } | null = null;
   /** How many others are at or headed for a place (set by the director). */
   crowd: (key: string, self: BotBrain) => number = () => 0;
+  /** Whether someone plays keep-up at a field: a human there, or a bot that has it as its goal (set by the director). */
+  playsAt: (q: Player, f: BallField) => boolean = (q, f) => dist(q.pos, f.arena.center) <= f.arena.radius + 4;
   /** Who it is after during a quest. */
   targetPlayer: number | null = null;
   /** The pigeon it is after during a shoot, and where it stands to shoot it. */
@@ -122,6 +149,8 @@ export class BotBrain {
   /** Pigeons it gave up on for now (no clear shot), until the given time. */
   private skip = new Map<number, number>();
   private visited = new Set<number>();
+  /** How long it has been alone at a keep-up field with nobody to pass to. */
+  private lonely = 0;
   private gameId = -1;
   private thinkTimer = 0;
   private stuckTimer = 0;
@@ -181,6 +210,9 @@ export class BotBrain {
       case 'hunt':
         this.hunt(input);
         break;
+      case 'ball':
+        this.keepUp(input, dt);
+        break;
       case 'range':
         this.goToRange(input);
         break;
@@ -212,6 +244,7 @@ export class BotBrain {
     }
     const g = this.goal;
     if (g?.kind === 'totem') return 'totem';
+    if (g?.kind === 'ball') return 'ball';
     if (g?.kind === 'shoot') return 'range';
     if (g?.kind === 'hunt') {
       this.setSpot(g.spot);
@@ -224,6 +257,7 @@ export class BotBrain {
     const g = this.goal;
     if (!g) return false;
     if (g.kind === 'totem') return g.totem.readyAt <= this.sim.time && !this.player.quest;
+    if (g.kind === 'ball') return this.lonely < LONELY_SECONDS;
     if (g.kind === 'shoot') {
       if (!this.sim.ranges.includes(g.spot)) return false;
       const shoot = g.spot.game;
@@ -273,6 +307,23 @@ export class BotBrain {
         best = { kind: 'hunt', spot: h, gameId: h.game?.id ?? null };
       }
     }
+    if (withTotems) {
+      for (const f of sim.fields) {
+        const d = Math.max(0, dist(p.pos, f.arena.center) - f.arena.radius);
+        let cost = (d + 5) / pref.ball;
+        // Keep-up needs company: an empty field is only worth it when others come too.
+        const others = this.crowd(`b${f.arena.id}`, this);
+        if (others === 0 && !f.balls.length) cost *= 3;
+        else if (others > 5) cost *= 1 + 0.25 * (others - 5);
+        cost *= this.whim();
+        if (cur?.kind === 'ball' && cur.field === f) cost *= 0.6;
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { kind: 'ball', field: f };
+        }
+      }
+    }
+    if (best?.kind === 'ball' && cur !== best) this.lonely = 0;
     if (withShoots && !p.item) {
       for (const r of sim.ranges) {
         const a = r.arena;
@@ -348,6 +399,194 @@ export class BotBrain {
   }
 
 
+
+  // ---- keep-up -----------------------------------------------------------------
+
+  /**
+   * Keep-up: whoever may touch the ball and is nearest to where it comes down runs there
+   * and turns toward someone about a pass away. Everyone else spreads out around the post.
+   */
+  private keepUp(input: PlayerInput, dt: number) {
+    const sim = this.sim;
+    const p = this.player;
+    const f = (this.goal as { field: BallField }).field;
+    const c = f.arena.center;
+    // Teammates: those playing here, not whoever happens to walk across the field.
+    const mates = sim.players.filter((q) => q !== p && !q.ghost && this.playsAt(q, f));
+    const ready = mates.filter((q) => dist(q.pos, c) <= f.arena.radius && len(q.vel) < 1.5);
+    this.lonely = !f.balls.length && mates.length === 0 && dist(p.pos, c) < f.arena.radius ? this.lonely + dt : 0;
+    const b = this.ballFor(f);
+    if (b) {
+      // The guess gets better as the ball comes down, but not all the way.
+      const reread = Math.max(KEEPUP_REREAD, Math.min(1, this.timeLeft(b) / 1.2));
+      const spot = add(b.target, scale(this.misjudge(b), reread));
+      const d = dist(p.pos, spot);
+      // Sprint there, but keep enough stamina for the jump.
+      if (d > 0.25) this.moveTo(input, spot, d > 3 && p.stamina > JUMP_STAMINA + 0.4);
+      input.face = this.passAim(f, b.target, mates);
+      this.timeJump(input, b);
+      return;
+    }
+    // Get another ball from the post while there are fewer than one per two players.
+    const want = Math.max(1, Math.floor((mates.length + 1) / 2));
+    if (f.balls.length < want && f.reserve > 0 && sim.time >= f.freeAt && ready.length > 0 && this.isServer(f)) {
+      const d = dist(p.pos, c);
+      if (d > BALL_SERVE_RANGE - 0.6) this.moveTo(input, c, false);
+      else {
+        // Face away from the post, so the ball comes down in the open.
+        input.face = heading(sub(p.pos, c));
+        input.interact = true;
+      }
+      return;
+    }
+    if (f.balls.length) {
+      // Play for the return: stand about a pass away from where the nearest ball will be caught,
+      // on our side of it, so the catcher is likely to send it here.
+      let near = f.balls[0];
+      for (const x of f.balls) if (dist(p.pos, x.target) < dist(p.pos, near.target)) near = x;
+      const away = sub(p.pos, near.target);
+      const dir = len(away) > 0.5 ? norm(away) : fromHeading(p.id * 2.39996);
+      const spot = add(near.target, scale(dir, BALL_PASS_DIST));
+      const d = dist(p.pos, spot);
+      if (d > 1) this.moveTo(input, spot, d > 6 && p.stamina > 1.5);
+      input.face = heading(sub(near.pos, p.pos));
+      return;
+    }
+    // Wait at a spot on a ring around the post: across the ring is about a pass away.
+    const slot = add(c, scale(fromHeading(p.id * 2.39996), BALL_PASS_DIST / 2));
+    const d = dist(p.pos, slot);
+    if (d > 1) this.moveTo(input, slot, d > 20 && p.stamina > 2);
+    input.face = heading(sub(c, p.pos));
+  }
+
+  /** One flight of one ball: it changes when someone touches it. */
+  private static flight(b: Ball): string {
+    return `${b.id}:${b.streak}:${b.lastTouch}`;
+  }
+
+  /** Seconds until a ball is down at catching height where it is headed. */
+  private timeLeft(b: Ball): number {
+    const ty = this.sim.world.groundAt(b.target) + BALL_CATCH_HEIGHT;
+    return (b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * BALL_GRAVITY * (b.y - ty)))) / BALL_GRAVITY;
+  }
+
+  /**
+   * The ball this bot goes for, if any. The balls are shared out among the bots playing here:
+   * the one coming down first goes to the nearest bot, the next to the nearest of the others,
+   * and so on. With more than two bots, a bot without a ball of its own races another for
+   * one it can get to in time, half the time. Bots never wait for a human: whoever gets there
+   * first and jumps into it, catches it.
+   */
+  private races = new Map<string, boolean>();
+  private ballFor(f: BallField): Ball | null {
+    const sim = this.sim;
+    const p = this.player;
+    const mine = shareBalls(f, sim, this.playsAt, (b) => this.timeLeft(b)).get(p.id);
+    if (mine) return mine;
+    const bots = sim.players.filter((q) => !q.isHuman && !q.ghost && this.playsAt(q, f)).length;
+    if (bots <= 2) return null;
+    if (this.races.size > 64) this.races.clear();
+    for (const b of f.balls) {
+      if (!sim.canTouch(p, b)) continue;
+      const key = BotBrain.flight(b);
+      let go = this.races.get(key);
+      if (go === undefined) {
+        go = dist(p.pos, b.target) / sprintSpeed(p.skills) < this.timeLeft(b) && this.rng.next() < 0.5;
+        this.races.set(key, go);
+      }
+      if (go) return b;
+    }
+    return null;
+  }
+
+  /**
+   * Bots judge where a ball comes down a little wrong, once per flight: sharp eyes (Sight)
+   * judge better, careless bots worse. A bad enough guess misses the ball.
+   */
+  private judged = new Map<string, Vec2>();
+  private misjudge(b: Ball): Vec2 {
+    const key = BotBrain.flight(b);
+    let off = this.judged.get(key);
+    if (!off) {
+      if (this.judged.size > 64) this.judged.clear();
+      // A ball tossed out by the post, coming down just in front, is easy to judge.
+      const short = b.lastTouch < 0 ? 0.25 : 1;
+      const max = short * (KEEPUP_JUDGE_ERROR - 0.05 * this.player.skills.sight + (this.personality.careless ? 0.5 : 0));
+      // Uniform over a disc of that radius.
+      off = scale(fromHeading(this.rng.range(0, Math.PI * 2)), max * Math.sqrt(this.rng.next()));
+      this.judged.set(key, off);
+    }
+    return off;
+  }
+
+  /**
+   * Jump into the ball, a little late: bots wait for about the last moment a jump from here
+   * still meets it, so they touch it low. A human who jumps in time meets it higher up and
+   * steals the catch. The margin is a little random, and slow reflexes leave less of it.
+   */
+  private jumpPlan: { key: string; margin: number } | null = null;
+  private timeJump(input: PlayerInput, b: Ball) {
+    const sim = this.sim;
+    const p = this.player;
+    if (p.jumpY > 0 || p.jumpVy > 0 || p.stamina < JUMP_STAMINA || !sim.canTouch(p, b)) return;
+    if (this.timeLeft(b) > 1.2) return;
+    const key = BotBrain.flight(b);
+    let plan = this.jumpPlan;
+    if (plan?.key !== key) {
+      const reflex = this.personality.reflex ?? 0.7;
+      const margin = this.rng.range(0.02, 0.08) + reflex * KEEPUP_JUMP_MARGIN;
+      plan = this.jumpPlan = { key, margin };
+    }
+    // Go once waiting any longer than the margin would be too late.
+    if (this.wouldMeet(b, 0) && !this.wouldMeet(b, plan.margin)) input.jump = true;
+  }
+
+  /** Whether a jump started this many seconds from now, from where this bot stands, would touch the ball. */
+  private wouldMeet(b: Ball, delay: number): boolean {
+    const p = this.player;
+    const ground = this.sim.world.groundAt(p.pos);
+    const r = PLAYER_RADIUS + BALL_TOUCH_RADIUS - 0.1;
+    const air = (2 * JUMP_SPEED) / JUMP_GRAVITY;
+    for (let j = 1 / 60; j < air; j += 1 / 60) {
+      const t = delay + j;
+      const jy = JUMP_SPEED * j - 0.5 * JUMP_GRAVITY * j * j;
+      if (jy < JUMP_MIN_HEIGHT || b.vy - BALL_GRAVITY * t >= 0) continue;
+      const above = b.y + b.vy * t - 0.5 * BALL_GRAVITY * t * t - ground - jy;
+      if (above < 0.2 || above > BALL_REACH) continue;
+      if (dist(p.pos, add(b.pos, scale(b.vel, t))) <= r) return true;
+    }
+    return false;
+  }
+
+  /** The bot nearest to the post, of those playing here without a ball to go for, gets the next ball. */
+  private isServer(f: BallField): boolean {
+    const me = this.player;
+    const c = f.arena.center;
+    const mine = dist(me.pos, c);
+    const busy = shareBalls(f, this.sim, this.playsAt, (b) => this.timeLeft(b));
+    return !this.sim.players.some((q) => {
+      if (q === me || q.ghost || q.isHuman || busy.has(q.id) || !this.playsAt(q, f)) return false;
+      const d = dist(q.pos, c);
+      return d < mine || (d === mine && q.id < me.id);
+    });
+  }
+
+  /** Which way to face from a point so the ball goes to someone about a pass away, with some error. */
+  private passAim(f: BallField, from: Vec2, mates: Player[]): number {
+    let best: Player | undefined;
+    let bestScore = Infinity;
+    for (const q of mates) {
+      const score = Math.abs(dist(from, q.pos) - BALL_PASS_DIST) + dist(q.pos, f.arena.center) / 3;
+      if (score < bestScore) {
+        bestScore = score;
+        best = q;
+      }
+    }
+    const to = best ? best.pos : f.arena.center;
+    const base = dist(from, to) > 0.5 ? heading(sub(to, from)) : this.rng.range(-Math.PI, Math.PI);
+    const err = this.personality.careless ? 0.35 : 0.12;
+    return base + this.rng.range(-err, err);
+  }
 
   // ---- pigeon shoots ---------------------------------------------------------
 
@@ -863,7 +1102,7 @@ export class BotBrain {
     // Steer around tree trunks (and the marker) a few meters ahead.
     const obstacles = [
       ...this.sim.world.obstaclesNear(p.pos, 4).map((o) => ({ pos: o.pos, r: o.radius })),
-      ...[...this.sim.hunts, ...this.sim.ranges].filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
+      ...[...this.sim.hunts, ...this.sim.ranges, ...this.sim.fields].filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
       ...this.sim.totems.filter((t) => dist(t.pos, p.pos) < 6 && !(this.goal?.kind === 'totem' && this.goal.totem === t)).map((t) => ({ pos: t.pos, r: 0.55 })),
     ];
     for (const o of obstacles) {
@@ -915,6 +1154,7 @@ export class AIDirector {
 
   /** Players at or headed for each hunt spot (h<arena id>) and totem (t<id>), refreshed twice a second. */
   private crowdCounts = new Map<string, number>();
+  private byPlayer = new Map<number, BotBrain>();
   private crowdTimer = 0;
 
   private countCrowds() {
@@ -926,6 +1166,7 @@ export class AIDirector {
       const g = b.goal;
       if (b.player.ghost) {
         if (b.reviveTarget !== null) goalOf.set(b.player.id, `r${b.reviveTarget}`);
+
       } else if (b.player.item === 'catapult') {
         const r = sim.rangeOf(b.player);
         if (r) goalOf.set(b.player.id, `s${r.arena.id}`);
@@ -941,6 +1182,8 @@ export class AIDirector {
       // Humans count where they are.
       const h = sim.hunts.find((x) => dist(p.pos, x.arena.center) < x.arena.radius + 6);
       if (h) bump(`h${h.arena.id}`);
+      const f = sim.fieldOf(p);
+      if (f) bump(`b${f.arena.id}`);
       const r = sim.ranges.find((x) => dist(p.pos, x.arena.center) < x.arena.radius + 6);
       if (r) bump(`s${r.arena.id}`);
     }
@@ -957,7 +1200,12 @@ export class AIDirector {
         : g && goalKey(g) === key;
       return Math.max(0, n - (mine ? 1 : 0));
     };
+    brain.playsAt = (q, f) => {
+      const g = this.byPlayer.get(q.id)?.goal;
+      return g ? g.kind === 'ball' && g.field === f : dist(q.pos, f.arena.center) <= f.arena.radius + 4;
+    };
     this.brains.push(brain);
+    this.byPlayer.set(player.id, brain);
     return brain;
   }
 
@@ -973,4 +1221,37 @@ export class AIDirector {
   brainFor(playerId: number): BotBrain | undefined {
     return this.brains.find((b) => b.player.id === playerId);
   }
+}
+
+/**
+ * Shares the balls of a field out among the bots playing there, the same for every bot:
+ * the ball coming down first goes to the nearest bot that may touch it, the next to the
+ * nearest of the rest, and so on. Worked out once per tick.
+ */
+const shared = new WeakMap<BallField, { time: number; map: Map<number, Ball> }>();
+function shareBalls(
+  f: BallField,
+  sim: Sim,
+  playsAt: (q: Player, f: BallField) => boolean,
+  timeLeft: (b: Ball) => number,
+): Map<number, Ball> {
+  const cached = shared.get(f);
+  if (cached && cached.time === sim.time) return cached.map;
+  const map = new Map<number, Ball>();
+  const bots = sim.players.filter((q) => !q.isHuman && !q.ghost && playsAt(q, f));
+  for (const b of [...f.balls].sort((x, y) => timeLeft(x) - timeLeft(y))) {
+    let best: Player | undefined;
+    let bestD = Infinity;
+    for (const q of bots) {
+      if (map.has(q.id) || !sim.canTouch(q, b)) continue;
+      const d = dist(q.pos, b.target);
+      if (d < bestD) {
+        bestD = d;
+        best = q;
+      }
+    }
+    if (best) map.set(best.id, b);
+  }
+  shared.set(f, { time: sim.time, map });
+  return map;
 }

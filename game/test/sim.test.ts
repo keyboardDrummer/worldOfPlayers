@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AIDirector } from '../src/sim/ai';
-import { dist, v } from '../src/sim/math';
+import { Rng, dist, v } from '../src/sim/math';
 import { NavGrid } from '../src/sim/nav';
 import { populate } from '../src/sim/roster';
 import {
@@ -23,6 +23,20 @@ import {
   PRESTIGE_PER_FLOWER,
   Sim,
   emptyInput,
+  BALL_FIELDS,
+  BALL_PASS_DIST,
+  BALL_RESERVE,
+  BALL_DISPENSE_DELAY,
+  BALL_GRAVITY,
+  BALL_TOSS_DIST,
+  Ball,
+  BALL_SCATTER_ANGLE,
+  BALL_SCATTER_DIST,
+  BallField,
+  MAX_STREAK_MULTIPLIER,
+  PRESTIGE_PER_PASS,
+  ballMultiplier,
+  BALL_CATCH_HEIGHT,
 } from '../src/sim/sim';
 import { isValidBuild } from '../src/sim/skills';
 import { World } from '../src/sim/world';
@@ -503,7 +517,9 @@ describe('AI players', () => {
       human.pos = v(150, 150); // out of the way
       for (const p of sim.players) {
         if (p.isHuman) continue;
-        const still = Math.hypot(p.vel.x, p.vel.z) < 0.3 && p.pickTarget === null && !p.action;
+        // Waiting for the ball at a keep-up field is playing, not idling.
+        const waiting = ai.brainFor(p.id)?.mode === 'ball';
+        const still = Math.hypot(p.vel.x, p.vel.z) < 0.3 && p.pickTarget === null && !p.action && !waiting;
         const t = still ? (idle.get(p.id) ?? 0) + DT : 0;
         idle.set(p.id, t);
         longestIdle = Math.max(longestIdle, t);
@@ -517,13 +533,34 @@ describe('AI players', () => {
     const bots = sim.players.filter((p) => !p.isHuman);
     expect(seen.quest).toBeGreaterThan(3);
     expect(seen.kill).toBeGreaterThan(2);
-    expect(seen.disarm).toBeGreaterThan(0);
     // Every ghost found a revival totem, except those still walking to one.
     const ghosts = sim.players.filter((p) => p.ghost).length;
     expect(seen.revive).toBe(seen.kill - ghosts);
     expect(longestGhost).toBeLessThan(60);
     // Fighting does not crowd out the sport.
     expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBeGreaterThan(300);
+  });
+
+  it('bots raise their shields in fights: across a few worlds, swordsmen get disarmed', { timeout: 60000 }, () => {
+    // A disarm takes a well-timed block, so it is rare: one world is too few to be sure of one.
+    const counts = [11, 13, 14, 16].map((seed) => {
+      const sim = new Sim(new World(7), 5);
+      const ai = new AIDirector(sim, seed);
+      const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
+      let disarms = 0;
+      const log = sim.log.bind(sim);
+      sim.log = (type, ...rest) => {
+        if (type === 'disarm') disarms++;
+        log(type, ...rest);
+      };
+      run(sim, 900, () => {
+        ai.update(DT);
+        human.pos = v(150, 150); // out of the way
+      });
+      return disarms;
+    });
+    console.log(`disarms per world: ${counts.join(', ')}`);
+    expect(counts.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
   });
 
   it("bots join a hunt the human started and pick there too", () => {
@@ -538,5 +575,225 @@ describe('AI players', () => {
     run(sim, 60, () => ai.update(DT));
     const bots = sim.players.filter((p) => !p.isHuman);
     expect(bots.reduce((n, p) => n + p.stats.picked, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe('keep-up', () => {
+  function field() {
+    const sim = new Sim(world, 3);
+    const f = sim.fields[0];
+    const c = f.arena.center;
+    const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: v(c.x + 1, c.z) });
+    const b = sim.addPlayer({ name: 'B', color: 0, skills: build, pos: v(c.x + 1, c.z + 50) });
+    return { sim, f, c, a, b };
+  }
+
+  /** Seconds until a ball is down at catching height where it is headed. */
+  function timeLeft(sim: Sim, ball: Ball) {
+    const ty = sim.world.groundAt(ball.target) + BALL_CATCH_HEIGHT;
+    if (ball.vy >= 0) return Infinity;
+    return (ball.vy + Math.sqrt(ball.vy * ball.vy + 2 * BALL_GRAVITY * (ball.y - ty))) / BALL_GRAVITY;
+  }
+
+  /**
+   * Puts a player where the ball comes down, facing a heading, jumps into it on time, and runs
+   * until it is touched or dropped. With jump false the player just stands there.
+   */
+  function jumpInto(sim: Sim, f: BallField, ball: Ball, p: Player, face: number, jump = true) {
+    const flight = () => `${ball.lastTouch}:${ball.streak}`;
+    const key = flight();
+    p.pos = { ...ball.target };
+    let jumped = false;
+    for (let i = 0; i < 300 && f.balls.includes(ball) && flight() === key; i++) {
+      const go = jump && !jumped && timeLeft(sim, ball) <= 0.3;
+      if (go) jumped = true;
+      p.input = { ...emptyInput(), face, jump: go };
+      sim.step(DT);
+    }
+    p.input = emptyInput();
+  }
+
+  /** A asks the post for a ball and jumps into it to serve it toward heading 0 (+z). */
+  function serve(sim: Sim, f: BallField, a: Player): Ball {
+    a.input = { ...emptyInput(), interact: true, face: 0 };
+    sim.step(DT);
+    const ball = f.balls.at(-1)!;
+    jumpInto(sim, f, ball, a, 0);
+    expect(ball.lastTouch).toBe(a.id);
+    return ball;
+  }
+
+  it('has keep-up fields on open ground, away from hunts, each with a full reserve of balls', () => {
+    const sim = new Sim(world, 3);
+    expect(sim.fields.length).toBe(BALL_FIELDS);
+    for (const f of sim.fields) {
+      expect(sim.world.blocked(f.arena.center)).toBe(false);
+      expect(f.reserve).toBe(BALL_RESERVE);
+      expect(f.balls).toEqual([]);
+      for (const h of sim.hunts) expect(dist(f.arena.center, h.arena.center)).toBeGreaterThan(f.arena.radius + h.arena.radius);
+    }
+  });
+
+  it('the post tosses a ball up in front of you; standing, nobody touches it', () => {
+    const { sim, f, a } = field();
+    a.input = { ...emptyInput(), interact: true, face: 0 };
+    sim.step(DT);
+    expect(f.balls.length).toBe(1);
+    expect(f.reserve).toBe(BALL_RESERVE - 1);
+    const ball = f.balls[0];
+    expect(ball.lastTouch).toBe(-1);
+    expect(dist(ball.target, v(a.pos.x, a.pos.z + BALL_TOSS_DIST))).toBeLessThan(0.1);
+    jumpInto(sim, f, ball, a, 0, false);
+    expect(f.balls.length).toBe(0); // it came down on A's head and fell to the ground
+    expect(sim.events.at(-1)?.type).toBe('drop');
+  });
+
+  it('jumping into a fresh ball serves it a pass away where you face, for no Prestige yet', () => {
+    const { sim, f, a } = field();
+    const from = { ...f.arena.center };
+    const ball = serve(sim, f, a);
+    expect(a.prestige).toBe(0);
+    expect(ball.streak).toBe(0);
+    // About a pass away, scattered a little in distance and direction (heading 0 points along +z).
+    const d = dist(ball.target, a.pos);
+    expect(d).toBeGreaterThanOrEqual(BALL_PASS_DIST * (1 - BALL_SCATTER_DIST) - 0.3);
+    expect(d).toBeLessThanOrEqual(BALL_PASS_DIST * (1 + BALL_SCATTER_DIST) + 0.3);
+    const off = Math.atan2(ball.target.x - a.pos.x, ball.target.z - a.pos.z);
+    expect(Math.abs(off)).toBeLessThanOrEqual(BALL_SCATTER_ANGLE + 0.05);
+    // The server cannot touch it again, even jumping.
+    jumpInto(sim, f, ball, a, 0);
+    expect(f.balls.length).toBe(0);
+    expect(dist(f.arena.center, from)).toBe(0);
+  });
+
+  it('a catch pays passer and catcher the same: x1, x2, then capped at x3', () => {
+    const { sim, f, a, b } = field();
+    const ball = serve(sim, f, a);
+    const paid: number[] = [];
+    let before = 0;
+    // A and B pass it back and forth: each faces back the way the ball came.
+    for (let i = 0; i < 5; i++) {
+      const catcher = i % 2 === 0 ? b : a;
+      const back = Math.atan2(-ball.vel.x, -ball.vel.z);
+      jumpInto(sim, f, ball, catcher, back);
+      expect(f.balls).toContain(ball);
+      paid.push(a.prestige + b.prestige - before);
+      before = a.prestige + b.prestige;
+    }
+    // Both get the same each catch, so the pair earns twice the pass value.
+    expect(paid).toEqual([1, 2, 3, 3, 3].map((m) => 2 * m * PRESTIGE_PER_PASS));
+    expect(a.prestige).toBe(b.prestige);
+    expect(ballMultiplier(10)).toBe(MAX_STREAK_MULTIPLIER);
+  });
+
+  it('one ball per jump: of two balls coming down together, a jump touches only one', () => {
+    const { sim, f, a } = field();
+    a.input = { ...emptyInput(), interact: true, face: 0 };
+    sim.step(DT);
+    const one = f.balls[0];
+    const two: Ball = { ...one, id: 999, pos: { ...one.pos }, vel: { ...one.vel }, target: { ...one.target }, earned: {} };
+    two.y -= 0.05; // just below the first
+    f.balls.push(two);
+    jumpInto(sim, f, one, a, 0);
+    run(sim, 2);
+    const touched = [one, two].filter((x) => x.lastTouch === a.id);
+    expect(touched.length).toBe(1);
+  });
+
+  it('the post hands out balls with a short delay, and moves when its reserve is used up', () => {
+    const { sim, f, a } = field();
+    a.input = { ...emptyInput(), interact: true, face: 0 };
+    sim.step(DT);
+    expect(f.balls.length).toBe(1);
+    run(sim, BALL_DISPENSE_DELAY - 0.1, () => (a.input = { ...emptyInput(), interact: true, face: 0 }));
+    expect(f.balls.length).toBe(1); // not yet
+    run(sim, 0.2, () => (a.input = { ...emptyInput(), interact: true, face: 0 }));
+    expect(f.balls.length).toBe(2); // two in the air at once
+    expect(f.reserve).toBe(BALL_RESERVE - 2);
+    // A drop loses only that ball.
+    a.input = emptyInput();
+    a.pos = v(a.pos.x + 30, a.pos.z);
+    const first = f.balls[0];
+    while (f.balls.includes(first)) sim.step(DT);
+    expect(f.balls.length).toBe(1);
+    // The last ball of the reserve: once it is down, the post moves elsewhere with a full reserve.
+    const from = { ...f.arena.center };
+    f.reserve = 1;
+    run(sim, BALL_DISPENSE_DELAY);
+    a.pos = v(from.x + 1, from.z);
+    a.input = { ...emptyInput(), interact: true, face: 0 };
+    sim.step(DT);
+    a.input = emptyInput();
+    expect(f.reserve).toBe(0);
+    run(sim, 3);
+    expect(f.balls.length).toBe(0);
+    expect(dist(f.arena.center, from)).toBeGreaterThan(30);
+    expect(f.reserve).toBe(BALL_RESERVE);
+    expect(sim.events.some((e) => e.type === 'post')).toBe(true);
+    expect(sim.world.blocked(f.arena.center)).toBe(false);
+  });
+
+  it('a bystander can intercept: anyone but the last toucher may catch', () => {
+    const { sim, f, a, b } = field();
+    const c = sim.addPlayer({ name: 'C', color: 0, skills: build, pos: v(0, 0) });
+    const ball = serve(sim, f, a);
+    a.pos = v(a.pos.x + 40, a.pos.z); // out of the way: B passes to whoever is there
+    jumpInto(sim, f, ball, b, Math.PI);
+    jumpInto(sim, f, ball, c, 0); // C was never in the rally, and still keeps it going
+    expect(ball.streak).toBe(2);
+    expect(c.prestige).toBe(2 * PRESTIGE_PER_PASS);
+    expect(b.prestige).toBe(PRESTIGE_PER_PASS + 2 * PRESTIGE_PER_PASS);
+  });
+
+  it('bots serve on their own: an idle human, even at the post, does not hold them up', () => {
+    const sim = new Sim(world, 3);
+    const ai = new AIDirector(sim, 21);
+    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 4 });
+    const f = sim.fields[0];
+    const c = f.arena.center;
+    // Bots start on their waiting spots around the post, and play keep-up there.
+    for (const p of sim.players) {
+      if (p.isHuman) continue;
+      p.pos = { x: c.x + Math.sin(p.id * 2.39996) * 6, z: c.z + Math.cos(p.id * 2.39996) * 6 };
+      ai.brainFor(p.id)!.goal = { kind: 'ball', field: f };
+    }
+    let servedBy: number | null = null;
+    run(sim, 15, () => {
+      human.pos = v(c.x + 1.5, c.z); // right at the post, idle: the bots do not wait for it
+      ai.update(DT);
+      for (const b of f.balls) if (b.lastTouch >= 0 && servedBy === null) servedBy = b.lastTouch;
+    });
+    expect(servedBy).not.toBeNull();
+    expect(servedBy).not.toBe(human.id);
+  });
+
+  it('bots jump to keep balls up and pass them around, several at once in a crowd', () => {
+    const sim = new Sim(world, 3);
+    const ai = new AIDirector(sim, 21);
+    const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 6 });
+    human.pos = v(150, 150);
+    const f = sim.fields[0];
+    const bots = sim.players.filter((p) => !p.isHuman);
+    for (const p of bots) p.pos = sim.world.findLand(new Rng(p.id), f.arena.center, 3, 8);
+    let catches = 0;
+    let longest = 0;
+    let most = 0;
+    const seen = new Map<number, number>();
+    run(sim, 120, () => {
+      for (const p of bots) ai.brainFor(p.id)!.goal = { kind: 'ball', field: f };
+      ai.update(DT);
+      for (const g of sim.fields) {
+        if (g === f) most = Math.max(most, g.balls.length);
+        for (const b of g.balls) {
+          if (b.streak > (seen.get(b.id) ?? 0)) catches++;
+          longest = Math.max(longest, b.streak);
+          seen.set(b.id, b.streak);
+        }
+      }
+    });
+    console.log(`keep-up: ${catches} catches, longest rally ${longest}, at most ${most} balls at once`);
+    expect(catches).toBeGreaterThan(10);
+    expect(longest).toBeGreaterThanOrEqual(3);
+    expect(most).toBeGreaterThanOrEqual(2);
   });
 });

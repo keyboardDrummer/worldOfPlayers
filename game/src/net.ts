@@ -4,6 +4,8 @@ import {
   ARROW_GRAVITY,
   ARROW_SPEED,
   Arrow,
+  BALL_GRAVITY,
+  BallField,
   Flower,
   GameResult,
   HuntSpot,
@@ -52,6 +54,7 @@ interface Snapshot {
   t: 'snap';
   time: number;
   hunts: HuntSpot[];
+  fields: BallField[];
   ranges: ShootSpot[];
   pigeons: Pigeon[];
   totems: Totem[];
@@ -205,11 +208,13 @@ export class Host {
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
+        jump: !!p.input.jump || !!i?.jump,
         hold: !!i?.hold,
         buy: p.input.buy ?? (typeof i?.buy === 'string' ? i.buy : undefined),
         wear: p.input.wear ?? (typeof i?.wear === 'string' ? i.wear : undefined),
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
+        ...(typeof i?.face === 'number' && Number.isFinite(i.face) ? { face: i.face } : {}),
         ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
       };
     }
@@ -242,6 +247,7 @@ export function makeSnapshot(sim: Sim): Snapshot {
     t: 'snap',
     time: sim.time,
     hunts: sim.hunts,
+    fields: sim.fields,
     ranges: sim.ranges,
     pigeons: sim.pigeons,
     totems: sim.totems,
@@ -313,6 +319,7 @@ export class Guest {
   apply(sim: Sim, s: Snapshot) {
     sim.time = s.time;
     sim.hunts.splice(0, sim.hunts.length, ...s.hunts);
+    sim.fields.splice(0, sim.fields.length, ...(s.fields ?? []));
     sim.ranges.splice(0, sim.ranges.length, ...(s.ranges ?? []));
     sim.pigeons.splice(0, sim.pigeons.length, ...(s.pigeons ?? []));
     sim.totems.splice(0, sim.totems.length, ...s.totems);
@@ -350,6 +357,12 @@ export class Guest {
   smooth(sim: Sim, dt: number) {
     // The clock runs on between snapshots, so pigeons fly smoothly (the next snapshot resets it).
     sim.time += dt;
+    // Keep-up balls fly on between snapshots.
+    for (const b of sim.fields.flatMap((f) => f.balls)) {
+      b.pos = wrap(v(b.pos.x + b.vel.x * dt, b.pos.z + b.vel.z * dt));
+      b.y += b.vy * dt;
+      b.vy -= BALL_GRAVITY * dt;
+    }
     // Arrows fly on between snapshots.
     for (const a of sim.arrows) {
       a.pos = wrap(v(a.pos.x + a.dir.x * ARROW_SPEED * dt, a.pos.z + a.dir.z * ARROW_SPEED * dt));

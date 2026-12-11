@@ -86,6 +86,7 @@ small, .small { color: #56644d; font-size: 12px; }
 #status .devil { color: #c62828; }
 #status .angel { color: #b8860b; }
 #status .revive { color: #1f8a9c; font-weight: bold; }
+#status .keepup { color: #c2189e; }
 #status .shoot { color: #d9731a; }
 /* The crosshair while holding a bow or a catapult: where the shot goes. */
 .crosshair { display: none; position: fixed; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; z-index: 5; border: 2px solid rgba(255,255,255,0.9); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,0.35); }
@@ -96,6 +97,7 @@ small, .small { color: #56644d; font-size: 12px; }
 .bigmap-legend { display: flex; gap: 18px; font-size: 13px; color: #fff; text-shadow: 0 1px 2px #000; }
 .bigmap-legend .lg::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; transform: rotate(45deg); }
 .bigmap-legend .hunt::before { background: #55cc55; transform: none; }
+.bigmap-legend .keepup::before { background: #b388ff; transform: none; border-radius: 50%; }
 .bigmap-legend .shoot::before { background: #6ab7ff; border-radius: 50%; transform: none; }
 .bigmap-legend .devil::before { background: #ff3b30; }
 .bigmap-legend .angel::before { background: #ffd54a; }

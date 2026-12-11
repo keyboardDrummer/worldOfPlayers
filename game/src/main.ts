@@ -117,7 +117,7 @@ function startLocal(opts: Parameters<typeof populate>[2]) {
   const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
   setupInvite(host);
   run(sim, me, (input, step) => {
-    me.input = withAim(sim, me, input.view, input.read(step));
+    me.input = withKeepUpFacing(sim, me, withAim(sim, me, input.view, input.read(step)));
     ai.update(step);
     sim.step(step);
   }, { ai, host });
@@ -142,10 +142,17 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     let sendTimer = 0;
     let pending: PlayerInput | null = null;
     run(sim, me, (input, step) => {
-      const i = withAim(sim, me, input.view, input.read(step));
+      const i = withKeepUpFacing(sim, me, withAim(sim, me, input.view, input.read(step)));
       // Keep one-shot actions until they are sent.
       pending = pending
-        ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use, buy: i.buy ?? pending.buy, wear: i.wear ?? pending.wear }
+        ? {
+            ...i,
+            sense: pending.sense || i.sense,
+            use: pending.use || i.use,
+            jump: pending.jump || i.jump,
+            buy: i.buy ?? pending.buy,
+            wear: i.wear ?? pending.wear,
+          }
         : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
@@ -252,6 +259,9 @@ function run(
         : e.type === 'disarm' ? (byMe ? 'celebrate' : mine || close(e.at, 30) ? 'disarm' : null)
         : e.type === 'draw' ? (byMe || close(e.at, 20) ? 'draw' : null)
         : e.type === 'revive' ? (byMe ? 'revive' : null)
+        : e.type === 'serve' ? (byMe || close(e.at, 30) ? 'bounce' : null)
+        : e.type === 'pass' ? (mine ? 'catch' : close(e.at, 30) ? 'bounce' : null)
+        : e.type === 'drop' ? (mine || close(e.at, 30) ? 'drop' : null)
         : e.type === 'buy' ? (byMe ? 'celebrate' : null)
         : e.type === 'sling' ? (byMe || close(e.at, 20) ? 'sling' : null)
         : e.type === 'pigeon' ? (byMe ? 'pigeonHit' : close(e.at, 30) ? 'thud' : null)
@@ -262,9 +272,11 @@ function run(
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
     const g = sim.huntOf(me)?.game ?? sim.rangeOf(me)?.game;
+    const rally = sim.fieldOf(me)?.balls.length;
     music.mood = me.quest
       ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
       : g ? (g.timeLeft < 15 ? 'urgent' : 'hunt')
+      : rally ? 'hunt'
       : 'calm';
     $('sound').textContent = music.muted ? 'Music off (M)' : 'Music on (M)';
   };
@@ -297,6 +309,15 @@ function run(
 
 /** How close (in radians) a pigeon must be to your line of aim for the shot to go to its height. */
 const PIGEON_AIM_HELP = 0.12;
+
+/**
+ * Keep-up: a touched ball flies where you face. On a keep-up field your character
+ * turns to where the camera looks, so the mouse aims the next pass.
+ */
+function withKeepUpFacing(sim: Sim, me: Player, i: PlayerInput): PlayerInput {
+  if (me.item || i.aim === undefined || !sim.fieldOf(me)) return i;
+  return { ...i, face: i.aim };
+}
 
 /**
  * Bow and catapult aiming. You choose the direction with the camera: its heading,
