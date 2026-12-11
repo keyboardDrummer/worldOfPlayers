@@ -51,7 +51,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| E (hold) | Start a hunt or shoot at its totem, or borrow a catapult there; take a totem's quest; revive as a ghost; pick a flower |
+| E (hold) | Start a hunt or shoot at its totem, or borrow a catapult there; take a totem's quest; revive as a ghost; pick a flower; open or close a shop as a ghost |
 | F or click | Attack (sword or bow), sling a stone (catapult) or raise the shield, toward where the camera looks; hold to keep the shield up |
 | Mouse up, or R / V | Look up (and down). Past level the camera stops sinking and tilts up, so you can aim up into the trees |
 | Q | Sixth sense: a light beam marks the nearest flower |
@@ -103,7 +103,7 @@ time runs out, or when you are disarmed or killed. The numbers live at the top o
 | Rule | In the prototype |
 | --- | --- |
 | Coins | Every Prestige point earned also pays one coin. Prestige is the score; coins are what you spend |
-| Shops only for the dead | Four violet market stalls (more with big crowds) stand on the map, but only ghosts can see them, on the minimap and the Tab map too. Walk up to one and its inventory opens; walk away to close it. The mouse is freed so you can click |
+| Shops only for the dead | Four violet market stalls (more with big crowds) stand on the map, but only ghosts can see them, on the minimap and the Tab map too. Walk up to one and press E to open its inventory; E or Esc closes it, and so does walking away. The mouse is freed so you can click |
 | Only for looks | 28 items in five slots: hats, faces (glasses, masks, a mustache), necks, backs (capes, a backpack, wings) and feet. One item per slot is worn, everyone sees it, and nothing changes how you play. Buying an item puts it on; at a shop you can swap between what you own |
 | Prices grow exponentially | 25 coins for a ★ item, doubling with every ★ up to 1600 for ★★★★★★★ (`PRICE_BASE`, `PRICE_TIER_GROWTH`), and every item you own makes the next one 20% dearer (`PRICE_OWNED_GROWTH`, in `src/sim/cosmetics.ts`) |
 | Kept between games | Your coins and clothes are saved in the browser (`localStorage`), and a guest brings theirs to a friend's game. There is no server, so this is trusted, not checked |

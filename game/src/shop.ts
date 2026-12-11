@@ -7,8 +7,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
 
 /**
- * The shop's inventory. It opens by itself when a ghost walks up to a shop stall,
- * and closes when they walk away (or come back to life).
+ * The shop's inventory. A ghost at a shop stall presses E to open it, and E or Esc
+ * to close it. It also closes when they walk away (or come back to life).
  */
 export class ShopPanel {
   private el = $('shop');
@@ -31,17 +31,31 @@ export class ShopPanel {
     });
     // Clicks in the shop must not reach the game.
     this.el.addEventListener('mousedown', (e) => e.stopPropagation());
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat || e.target instanceof HTMLInputElement) return;
+      if (e.code === 'Escape') this.setOpen(false);
+      // E at a shop; but at a revival totem E brings you back to life instead.
+      if (e.code === 'KeyE' && this.sim.shopAt(this.me) && !this.sim.usableTotem(this.me)) this.setOpen(!this.open);
+    });
+  }
+
+  /** Whether the shop window is open. */
+  get isOpen() {
+    return this.open;
+  }
+
+  private setOpen(open: boolean) {
+    if (open === this.open) return;
+    this.open = open;
+    this.el.style.display = open ? 'block' : 'none';
+    // Free the mouse so the shop can be clicked.
+    if (open && document.pointerLockElement) document.exitPointerLock();
+    if (open) this.render(true);
   }
 
   update() {
-    const open = !!this.sim.shopAt(this.me);
-    if (open !== this.open) {
-      this.open = open;
-      this.el.style.display = open ? 'block' : 'none';
-      // Free the mouse so the shop can be clicked.
-      if (open && document.pointerLockElement) document.exitPointerLock();
-    }
-    if (open) this.render();
+    if (!this.sim.shopAt(this.me)) this.setOpen(false);
+    if (this.open) this.render();
   }
 
   private render(force = false) {
@@ -69,7 +83,7 @@ export class ShopPanel {
       `<div class="head"><h2>Ghost market</h2><div class="coins">◉ <b>${me.coins}</b> coins</div></div>` +
       `<p class="small">Clothes and accessories are only for looks. Every Prestige point you earn pays a coin. Prices double with each ★, and every item you own makes the next one ${Math.round((PRICE_OWNED_GROWTH - 1) * 100)}% dearer. You own ${me.owned.length}.</p>` +
       `<div class="tabs">${tabs}</div><div class="items">${cards}</div>` +
-      '<p class="small">Walk away to close the shop. Revival totems are cyan.</p>';
+      '<p class="small">Press <kbd>E</kbd> or <kbd>Esc</kbd> to close the shop. Revival totems are cyan.</p>';
     if (!force && html === this.html) return;
     this.html = html;
     this.el.innerHTML = html;

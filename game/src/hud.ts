@@ -57,6 +57,8 @@ export class Hud {
     private readonly sim: Sim,
     private readonly me: Player,
     private readonly view: WorldView,
+    /** Whether the shop window is open (then the prompt to open it is not needed). */
+    private readonly shopOpen: () => boolean = () => false,
   ) {
     $('hud').style.display = 'block';
     window.addEventListener('keydown', (e) => {
@@ -181,7 +183,7 @@ export class Hud {
     else if (totem?.kind === 'angel')
       prompt = "Press <kbd>E</kbd> for the angel's quest: a shield, and 60 seconds to disarm anyone armed";
     else if (nearQuestTotem && !me.ghost && me.quest) prompt = 'Finish your quest first';
-    else if (me.ghost) prompt = '';
+    else if (me.ghost) prompt = sim.shopAt(me) && !this.shopOpen() ? 'Press <kbd>E</kbd> to open the shop' : '';
     else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
     else if (sim.rangeMarker(me))
       prompt = sim.rangeMarker(me)!.game
