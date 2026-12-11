@@ -1012,8 +1012,11 @@ export class WorldView {
       const pv = this.playerView(p);
       // With big crowds, skip what is far away: no model beyond 120 m, no name tag beyond 45 m, no shadow beyond 30 m.
       const dView = dist(p.pos, me.pos);
-      pv.root.visible = dView < 120;
-      if (!pv.root.visible) continue;
+      pv.root.visible = dView < 120 && sim.canSeePlayer(me, p);
+      if (!pv.root.visible) {
+        pv.labelObj.visible = false;
+        continue;
+      }
       pv.labelObj.visible = p === me || dView < 45;
       const shadows = dView < 30;
       if (shadows !== pv.shadows) {
@@ -1032,11 +1035,13 @@ export class WorldView {
       const speed = pv.speed;
       pv.bob += dt * (speed * 2.6 + 0.8);
       const picking = p.pickTarget !== null;
+      // Sneaking: hunched over and lower, with short careful steps.
+      const sneak = p.sneaking && !picking && !p.ghost;
       const moving = Math.min(1, speed / 3);
       const swing = Math.sin(pv.bob * 1.6) * (p.sprinting ? 1.0 : 0.7) * moving;
       const idle = Math.sin(time * 2.2 + p.id) * 0.03;
-      pv.body.position.y = picking ? -0.25 : Math.abs(Math.sin(pv.bob * 1.6)) * 0.1 * moving + idle * 0.5;
-      pv.body.rotation.x = picking ? 0.45 : p.sprinting ? 0.22 : 0;
+      pv.body.position.y = picking ? -0.25 : sneak ? -0.16 + idle * 0.3 : Math.abs(Math.sin(pv.bob * 1.6)) * 0.1 * moving + idle * 0.5;
+      pv.body.rotation.x = picking ? 0.45 : sneak ? 0.35 : p.sprinting ? 0.22 : 0;
       pv.legL.rotation.x = picking ? -0.9 : swing;
       pv.legR.rotation.x = picking ? -0.9 : -swing;
       pv.armL.rotation.x = picking ? -1.2 + Math.sin(time * 14) * 0.2 : -swing * 0.9;

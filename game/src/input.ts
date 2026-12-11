@@ -9,6 +9,8 @@ export class HumanInput {
   enabled = false;
   /** A shop click waiting to be sent with the next input: buy an item, or put one on or off. */
   private shopAction: { buy?: string; wear?: string } = {};
+  /** C toggles sneaking; sprinting ends it. */
+  sneaking = false;
 
   constructor(readonly view: WorldView) {
     window.addEventListener('keydown', (e) => {
@@ -102,10 +104,14 @@ export class HumanInput {
     }
     const shop = this.shopAction;
     this.shopAction = {};
+    const sprint = k('ShiftLeft') || k('ShiftRight');
+    if (this.consume('KeyC')) this.sneaking = !this.sneaking;
+    if (sprint && (fwd || side)) this.sneaking = false;
     return {
       ...shop,
       move: v(mx, mz),
-      sprint: k('ShiftLeft') || k('ShiftRight'),
+      sprint,
+      sneak: this.sneaking,
       interact: k('KeyE') || k('Space'),
       sense: this.consume('KeyQ'),
       use: this.consume('KeyF') || this.consume('Mouse0'),

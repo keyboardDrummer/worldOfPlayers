@@ -338,7 +338,7 @@ function withAim(sim: Sim, me: Player, view: WorldView | null, i: PlayerInput): 
   let best = ARROW_DEFAULT_RANGE;
   let bestPlayerOff = 0.3;
   for (const q of sim.players) {
-    if (q === me || q.ghost) continue;
+    if (q === me || q.ghost || !sim.canSeePlayer(me, q)) continue;
     const d = dist(me.pos, q.pos);
     if (d > ARROW_MAX_RANGE) continue;
     const off = Math.abs(angleDiff(heading(sub(q.pos, me.pos)), i.aim));

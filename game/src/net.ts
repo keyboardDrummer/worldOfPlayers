@@ -202,6 +202,7 @@ export class Host {
       p.input = {
         move: clampLen(v(num(i?.move?.x), num(i?.move?.z)), 1),
         sprint: !!i?.sprint,
+        sneak: !!i?.sneak,
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
