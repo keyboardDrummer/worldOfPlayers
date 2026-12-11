@@ -425,7 +425,7 @@ export class World {
       }
       if (hi - lo > 8) continue;
       if (this.bushesNear(c, radius - 2).length < 10) continue;
-      if (this.obstaclesNear(c, 3).length > 0) continue; // room for the marker stone
+      if (this.obstaclesNear(c, 3).length > 0) continue; // room for the totem
       if (this.obstaclesNear(c, radius).length > 60) continue; // not a dense forest
       return { id, center: c, radius };
     }
@@ -441,7 +441,7 @@ export class World {
       const c = wrap(add(near, scale(fromHeading(rng.range(0, Math.PI * 2)), rng.range(minDist, maxDist))));
       const radius = rng.range(34, 42);
       if (this.streamDistAt(c) < radius * 0.4) continue;
-      if (this.obstaclesNear(c, 3).length > 0 || this.blocked(c)) continue; // room for the marker stone
+      if (this.obstaclesNear(c, 3).length > 0 || this.blocked(c)) continue; // room for the totem
       const trees = this.treesNear(c, radius - 2);
       if (trees.length < 14 || trees.length > 140) continue;
       if (this.obstaclesNear(c, radius).length > 200) continue;

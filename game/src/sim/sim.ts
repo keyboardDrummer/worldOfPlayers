@@ -410,7 +410,7 @@ export interface ShootGame {
   emptyTime: number;
 }
 
-/** A place where pigeon shoots are played: a patch of trees with a marker stone. */
+/** A place where pigeon shoots are played: a patch of trees with a pigeon totem. */
 export interface ShootSpot {
   arena: Arena;
   game: ShootGame | null;
@@ -946,7 +946,7 @@ export class Sim {
   }
 
   private resolveCollisions() {
-    const markers = [...this.hunts, ...this.fields].map((h) => ({ pos: h.arena.center, radius: 0.6 }));
+    const markers = [...this.hunts, ...this.ranges, ...this.fields].map((h) => ({ pos: h.arena.center, radius: 0.6 }));
     const totems = this.totems.filter((t) => t.readyAt <= this.time).map((t) => ({ pos: t.pos, radius: 0.55 }));
     for (const p of this.players) {
       for (const o of [...this.world.obstaclesNear(p.pos, PLAYER_RADIUS), ...markers, ...totems]) {

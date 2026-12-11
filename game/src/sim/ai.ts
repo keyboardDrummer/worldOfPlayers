@@ -360,7 +360,7 @@ export class BotBrain {
     }
   }
 
-  /** Walk to a free hunt spot's marker and start the hunt there. */
+  /** Walk to a free hunt spot's totem and start the hunt there. */
   private claim(input: PlayerInput) {
     const p = this.player;
     const spot = this.spot ?? this.sim.nearestHunt(p.pos)!;
@@ -584,7 +584,7 @@ export class BotBrain {
     return n;
   }
 
-  /** Walk to a shoot spot's marker: start the shoot there, or borrow a catapult for one that runs. */
+  /** Walk to a shoot spot's totem: start the shoot there, or borrow a catapult for one that runs. */
   private goToRange(input: PlayerInput) {
     const p = this.player;
     const r = (this.goal as { spot: ShootSpot }).spot;
@@ -1052,7 +1052,7 @@ export class BotBrain {
     // Steer around tree trunks (and the marker) a few meters ahead.
     const obstacles = [
       ...this.sim.world.obstaclesNear(p.pos, 4).map((o) => ({ pos: o.pos, r: o.radius })),
-      ...[...this.sim.hunts, ...this.sim.fields].filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
+      ...[...this.sim.hunts, ...this.sim.ranges, ...this.sim.fields].filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
       ...this.sim.totems.filter((t) => dist(t.pos, p.pos) < 6 && !(this.goal?.kind === 'totem' && this.goal.totem === t)).map((t) => ({ pos: t.pos, r: 0.55 })),
     ];
     for (const o of obstacles) {
