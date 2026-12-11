@@ -121,7 +121,7 @@ export class Hud {
           ? ' · <kbd>F</kbd>/click: sling · look up to aim into the trees'
           : me.item
             ? ''
-            : ' · borrow a catapult at the marker stone') +
+            : ' · borrow a catapult at the pigeon totem') +
         (sg.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - sg.emptyTime)}</span>` : '');
     } else if (g && spot) {
       const remaining = g.flowerIds.filter((id) => sim.flower(id)?.state === 'growing').length;
@@ -140,12 +140,12 @@ export class Hud {
         this.status.innerHTML =
           sim.time < nearRange.freeAt
             ? 'A new pigeon shoot is getting ready…'
-            : 'This pigeon shoot is <b>free</b>. Start it at the marker stone in the middle.';
+            : 'This pigeon shoot is <b>free</b>. Start it at the pigeon totem in the middle.';
       } else if (near && !near.game && dist(me.pos, near.arena.center) < near.arena.radius) {
         this.status.innerHTML =
           sim.time < near.freeAt
             ? 'A new flower hunt is getting ready…'
-            : 'This flower hunt is <b>free</b>. Start it at the marker stone in the middle.';
+            : 'This flower hunt is <b>free</b>. Start it at the flower basket in the middle.';
       } else {
         const parts: string[] = [];
         if (running) parts.push(`a hunt is <b>running</b> ${this.where(running.arena.center)}`);
@@ -190,7 +190,7 @@ export class Hud {
         sim.hunts.some((h) => !h.game && dist(me.pos, h.arena.center) < CLAIM_RANGE + 4) ||
         sim.ranges.some((r) => dist(me.pos, r.arena.center) < CLAIM_RANGE + 4)
       )
-        prompt = 'Walk up to the marker stone';
+        prompt = 'Walk up to the totem';
     }
     this.prompt.innerHTML = prompt;
     this.prompt.style.display = prompt ? 'block' : 'none';
