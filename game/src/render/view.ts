@@ -74,11 +74,10 @@ interface HuntMarker {
   arenaId: number;
 }
 
-/** A keep-up ball in flight, its shadow on the ground, and a ring where it comes down. */
+/** A keep-up ball in flight and its shadow on the ground. */
 interface BallView {
   ball: THREE.Group;
   shadow: THREE.Mesh;
-  landing: THREE.Mesh;
 }
 
 /** Keep-up posts: violet when free, magenta during a rally, grey while resting. */
@@ -703,13 +702,8 @@ export class WorldView {
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }),
     );
     shadow.rotation.x = -Math.PI / 2;
-    const landing = new THREE.Mesh(
-      new THREE.RingGeometry(0.75, 1.0, 32),
-      new THREE.MeshBasicMaterial({ color: KEEPUP_COLORS.rally, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    landing.rotation.x = -Math.PI / 2;
-    this.scene.add(ball, shadow, landing);
-    return { ball, shadow, landing };
+    this.scene.add(ball, shadow);
+    return { ball, shadow };
   }
 
   /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
@@ -1189,7 +1183,7 @@ export class WorldView {
       m.sway.rotation.x = Math.sin(time * 1.1 + i * 2) * 0.04;
     });
 
-    // Keep-up fields: the post, the edge of the field, and the ball with its shadow and landing ring.
+    // Keep-up fields: the post, the edge of the field, and the balls with their shadows (nothing marks where they come down: read the flight).
     while (this.fieldMarkers.length < sim.fields.length) this.fieldMarkers.push(this.buildFieldMarker());
     const balls = sim.fields.flatMap((f: BallField) => f.balls);
     while (this.ballViews.length < balls.length) this.ballViews.push(this.makeBallView());
@@ -1212,7 +1206,7 @@ export class WorldView {
     });
     this.ballViews.forEach((bv, i) => {
       const b = balls[i];
-      bv.ball.visible = bv.shadow.visible = bv.landing.visible = !!b;
+      bv.ball.visible = bv.shadow.visible = !!b;
       if (!b) return;
       const bp = this.near(b.pos);
       bv.ball.position.set(bp.x, b.y, bp.z);
@@ -1222,11 +1216,6 @@ export class WorldView {
       const above = Math.max(0, b.y - ground);
       bv.shadow.scale.setScalar(1 + above * 0.08);
       (bv.shadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.08, 0.35 - above * 0.03);
-      // The ring shows where it comes down, pulsing faster as it gets close.
-      const lp = this.near(b.target);
-      bv.landing.position.set(lp.x, w.groundAt(b.target) + 0.08, lp.z);
-      const k = b.vy < 0 ? 1 + Math.max(0, 3 - above) : 1;
-      bv.landing.scale.setScalar(1 + 0.15 * Math.sin(time * 6 * k));
     });
 
     // Pigeon shoot spots: blue when free, orange while a shoot runs, grey while resting.

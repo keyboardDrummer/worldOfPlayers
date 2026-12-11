@@ -148,7 +148,7 @@ export class Hud {
             ? ' · a fresh ball: <b>jump</b> into it to serve it where you look'
             : ` · ${b.streak} catch${b.streak === 1 ? '' : 'es'} in a row, next <b>+${mult * PRESTIGE_PER_PASS}</b>` +
               ` for the passer and the catcher${mult === MAX_STREAK_MULTIPLIER ? ' (max)' : ''}` +
-              ' · <b>jump</b> into it at the ring; one ball per jump');
+              ' · read where it comes down and <b>jump</b> into it; one ball per jump');
       } else if (f.balls.length) {
         this.status.innerHTML =
           `<b class="keepup">Keep-up</b> · ${left} · <span class="warn">you touched the ball last: someone else has to catch it</span>`;

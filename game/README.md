@@ -104,7 +104,7 @@ with a beach ball on top: violet when free, magenta while balls are in the air.
 | Several balls | The post hands out a ball every 1.2 s, so a crowd can keep several up at once. Two players can manage one, maybe two |
 | Reserve | A post holds 12 balls. A ball that touches the ground is gone. When the last one is down, the post moves somewhere else, with a fresh 12 |
 | Arenas stay open | Anyone except the last toucher may catch, including passers-by, and a devil can cut the catcher down |
-| Help | Every ball casts a shadow, and a ring on the ground marks where it comes down |
+| No landing mark | Nothing marks where a ball comes down: you read its flight. Each ball casts a shadow straight below it |
 
 Bots play it too. The balls in the air are shared out among the bots on the field: the one coming down first
 goes to the nearest bot, the next to the nearest of the others, and so on. A bot runs to where its ball comes
@@ -113,8 +113,8 @@ reaction time (longer with slow reflexes). With more than two bots they compete:
 another for one half the time, and otherwise plays for the return, a pass away from where a ball will be
 caught. They get another ball from the post while there are fewer than one per two players. Bots never wait for
 a human: a human who gets to the ball or the post first simply plays it. Bots misjudge where a ball lands by up
-to about two meters (less with good Sight, more when careless), and correct only part of that as it comes
-down, so rallies end. Keep-up needs company, so bots rarely start at an empty field; a human at a field draws
+to about a meter and a half (less with good Sight, more when careless), and correct much of that as it comes
+down: they catch nearly every ball, but now and then one gets past them. Keep-up needs company, so bots rarely start at an empty field; a human at a field draws
 them in. The numbers live in the keep-up section at the top of `src/sim/sim.ts`.
 
 ## Totems and fights

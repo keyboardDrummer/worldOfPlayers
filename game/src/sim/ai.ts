@@ -89,9 +89,9 @@ const SHOOT_FLYING_MAX = 18;
 /** A bot alone at a keep-up field with no ball gives up after this long. */
 const LONELY_SECONDS = 8;
 /** How far off (m) a bot with Sight 0 may guess where a keep-up ball comes down. */
-export const KEEPUP_JUDGE_ERROR = 2.0;
+export const KEEPUP_JUDGE_ERROR = 1.6;
 /** The share of a bot's misjudgement left when the ball is about to come down. */
-export const KEEPUP_REREAD = 0.8;
+export const KEEPUP_REREAD = 0.6;
 
 type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'ball';
 
