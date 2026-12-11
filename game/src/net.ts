@@ -203,6 +203,7 @@ export class Host {
         interact: !!i?.interact,
         sense: p.input.sense || !!i?.sense,
         use: p.input.use || !!i?.use,
+        jump: !!p.input.jump || !!i?.jump,
         hold: !!i?.hold,
         ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
         ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),

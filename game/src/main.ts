@@ -142,7 +142,7 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
     run(sim, me, (input, step) => {
       const i = withKeepUpFacing(sim, me, withAim(sim, me, input.view, input.read(step)));
       // Keep one-shot actions until they are sent.
-      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use } : i;
+      pending = pending ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use, jump: pending.jump || i.jump } : i;
       sendTimer -= step;
       if (sendTimer <= 0) {
         guest.sendInput(pending);

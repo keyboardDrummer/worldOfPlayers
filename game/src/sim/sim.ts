@@ -155,14 +155,14 @@ export const BALL_FIELD_RADIUS = 13;
 /** How far a touched ball flies before it comes down to catching height. */
 export const BALL_PASS_DIST = 12;
 /** Seconds from a touch until the ball is back at catching height (for a ball sent the full pass distance). */
-export const BALL_FLIGHT = 2.1;
+export const BALL_FLIGHT = 1.9;
 export const BALL_GRAVITY = 8;
 /**
  * A bounce is never quite clean: it veers up to this many radians off the facing,
  * and flies up to this share shorter or longer, so the catcher has to read it.
  */
-export const BALL_SCATTER_ANGLE = 0.3;
-export const BALL_SCATTER_DIST = 0.25;
+export const BALL_SCATTER_ANGLE = 0.4;
+export const BALL_SCATTER_DIST = 0.33;
 /** Height above the feet where a ball comes down to be caught. */
 export const BALL_CATCH_HEIGHT = 1.3;
 /** A falling ball within this height above the feet and this horizontal distance touches a player. */
@@ -176,6 +176,15 @@ export const BALL_SERVE_RANGE = 2.4;
 export const PRESTIGE_PER_PASS = 10;
 export const MAX_STREAK_MULTIPLIER = 3;
 export const BALL_REST_SECONDS = 3;
+/**
+ * Jumping (Space) lifts your reach, so you touch a falling ball before someone
+ * standing next to you. About a meter high and 0.7 s in the air; it costs a little stamina.
+ */
+export const JUMP_SPEED = 5.5;
+export const JUMP_GRAVITY = 16;
+export const JUMP_STAMINA = 0.35;
+/** The highest a jump gets you, in meters. */
+export const JUMP_HEIGHT = (JUMP_SPEED * JUMP_SPEED) / (2 * JUMP_GRAVITY);
 
 export type TotemKind = 'devil' | 'angel' | 'revive';
 export type Item = 'sword' | 'bow' | 'shield' | 'catapult';
@@ -194,6 +203,8 @@ export interface PlayerInput {
   sense: boolean;
   /** Pressed this tick: attack with the weapon, or raise the shield. */
   use: boolean;
+  /** Pressed this tick: jump. */
+  jump?: boolean;
   /** Held down: keep the shield raised for as long as it is held. */
   hold?: boolean;
   /** Direction to attack or block in (radians); defaults to the facing. */
@@ -256,6 +267,9 @@ export interface Player {
   readyAt: number;
   /** Cannot be hit until this time (just revived). */
   safeUntil: number;
+  /** Height of a jump above the ground, and its vertical speed (both 0 when standing). */
+  jumpY: number;
+  jumpVy: number;
   /** The last sword strike of a combo, and until when the next press continues it. */
   combo: { step: number; until: number } | null;
   stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number; pigeons: number };
@@ -591,6 +605,8 @@ export class Sim {
       action: null,
       readyAt: 0,
       safeUntil: 0,
+      jumpY: 0,
+      jumpVy: 0,
       combo: null,
       stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0, pigeons: 0 },
       input: emptyInput(),
@@ -759,6 +775,7 @@ export class Sim {
     for (const p of this.players) {
       p.input.sense = false;
       p.input.use = false;
+      p.input.jump = false;
     }
   }
 
@@ -776,6 +793,7 @@ export class Sim {
     if (input.face !== undefined && !p.action) p.facing = input.face;
     if (input.sense && !p.ghost) this.useSense(p);
     if (input.use) this.use(p, input);
+    this.stepJump(p, input, dt);
 
     // Interact: revive or take a quest at a totem, start a hunt or a shoot, borrow a catapult, otherwise pick.
     const totem = input.interact ? this.usableTotem(p) : undefined;
@@ -1221,6 +1239,24 @@ export class Sim {
     return this.fields.find((f) => dist(p.pos, f.arena.center) <= f.arena.radius + 4);
   }
 
+  /** A jump: up from the ground, back down under gravity. Only from standing on the ground. */
+  private stepJump(p: Player, input: PlayerInput, dt: number) {
+    if (input.jump && !p.ghost && p.jumpY === 0 && p.jumpVy === 0 && p.stamina >= JUMP_STAMINA) {
+      p.jumpVy = JUMP_SPEED;
+      p.stamina -= JUMP_STAMINA;
+      p.pickTarget = null;
+      p.pickProgress = 0;
+    }
+    if (p.jumpY > 0 || p.jumpVy > 0) {
+      p.jumpY += p.jumpVy * dt - 0.5 * JUMP_GRAVITY * dt * dt;
+      p.jumpVy -= JUMP_GRAVITY * dt;
+      if (p.jumpY <= 0 || p.ghost) {
+        p.jumpY = 0;
+        p.jumpVy = 0;
+      }
+    }
+  }
+
   /** Whether a player may touch the ball now: alive, and not the one who touched it last. */
   canTouch(p: Player, b: Ball): boolean {
     return !p.ghost && p.id !== b.lastTouch;
@@ -1269,7 +1305,8 @@ export class Sim {
         if (!this.canTouch(p, b)) continue;
         const d = dist(p.pos, b.pos);
         if (d > bestD) continue;
-        const above = b.y - this.world.groundAt(p.pos);
+        // A jump lifts your reach: you touch a falling ball before someone standing next to you.
+        const above = b.y - this.world.groundAt(p.pos) - p.jumpY;
         if (above < 0.2 || above > BALL_REACH) continue;
         best = p;
         bestD = d;

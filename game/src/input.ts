@@ -93,7 +93,8 @@ export class HumanInput {
     return {
       move: v(mx, mz),
       sprint: k('ShiftLeft') || k('ShiftRight'),
-      interact: k('KeyE') || k('Space'),
+      interact: k('KeyE'),
+      jump: this.consume('Space'),
       sense: this.consume('KeyQ'),
       use: this.consume('KeyF') || this.consume('Mouse0'),
       hold: k('KeyF') || k('Mouse0'),

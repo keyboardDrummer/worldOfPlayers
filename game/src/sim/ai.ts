@@ -4,6 +4,12 @@ import {
   ARROW_SPEED,
   BALL_PASS_DIST,
   BALL_SERVE_RANGE,
+  BALL_GRAVITY,
+  BALL_CATCH_HEIGHT,
+  BALL_REACH,
+  BALL_TOUCH_RADIUS,
+  JUMP_HEIGHT,
+  JUMP_STAMINA,
   Ball,
   BallField,
   BLOCK_TIME,
@@ -26,7 +32,7 @@ import {
   pigeonAt,
 } from './sim';
 import { NavGrid } from './nav';
-import { sightRange } from './skills';
+import { sightRange, sprintSpeed } from './skills';
 
 /**
  * AI players.
@@ -81,7 +87,7 @@ const SHOOT_FLYING_MAX = 18;
 /** A bot alone at a keep-up field with no ball gives up after this long. */
 const LONELY_SECONDS = 8;
 /** How far off (m) a bot with Sight 0 may guess where a keep-up ball comes down. */
-export const KEEPUP_JUDGE_ERROR = 1.6;
+export const KEEPUP_JUDGE_ERROR = 2.0;
 
 type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'ball';
 
@@ -389,11 +395,23 @@ export class BotBrain {
     const mates = sim.players.filter((q) => q !== p && !q.ghost && this.playsAt(q, f));
     const ready = mates.filter((q) => dist(q.pos, c) <= f.arena.radius && len(q.vel) < 1.5);
     this.lonely = !b && mates.length === 0 && dist(p.pos, c) < f.arena.radius ? this.lonely + dt : 0;
-    if (b && this.isCatcher(f, b)) {
+    if (b) this.maybeJump(input, b);
+    if (b && this.goesFor(f, b)) {
       const spot = add(b.target, this.misjudge(f, b));
       const d = dist(p.pos, spot);
       if (d > 0.25) this.moveTo(input, spot, d > 3 && p.stamina > 0.3);
       input.face = this.passAim(f, b.target, mates);
+      return;
+    }
+    if (b) {
+      // Play for the return: stand about a pass away from where this ball will be caught,
+      // on our side of it, so the catcher is likely to send it here.
+      const away = sub(p.pos, b.target);
+      const dir = len(away) > 0.5 ? norm(away) : fromHeading(p.id * 2.39996);
+      const spot = add(b.target, scale(dir, BALL_PASS_DIST));
+      const d = dist(p.pos, spot);
+      if (d > 1) this.moveTo(input, spot, d > 6 && p.stamina > 1.5);
+      input.face = heading(sub(b.pos, p.pos));
       return;
     }
     // Serve once someone is in place to catch it.
@@ -410,7 +428,7 @@ export class BotBrain {
     const slot = add(c, scale(fromHeading(p.id * 2.39996), BALL_PASS_DIST / 2));
     const d = dist(p.pos, slot);
     if (d > 1) this.moveTo(input, slot, d > 20 && p.stamina > 2);
-    input.face = heading(sub(b ? b.pos : c, p.pos));
+    input.face = heading(sub(c, p.pos));
   }
 
   /**
@@ -430,7 +448,55 @@ export class BotBrain {
   }
 
   /**
-   * Whether this bot is the one to go for the ball: nearest to where it comes down, of the
+   * Jump for a falling ball that is just out of reach when someone else is close to it too:
+   * the jump gets there first. At most once per flight, and the reflexes do not always fire.
+   */
+  private jumped = '';
+  private maybeJump(input: PlayerInput, b: Ball) {
+    const sim = this.sim;
+    const p = this.player;
+    if (b.vy >= 0 || p.jumpY > 0 || p.stamina < JUMP_STAMINA + 0.5 || !sim.canTouch(p, b)) return;
+    const key = `${b.lastTouch}:${b.streak}`;
+    if (this.jumped === key) return;
+    const above = b.y - sim.world.groundAt(p.pos);
+    // A jump peaks about 0.35 s after take-off: go when the ball will be at the top of the jump's reach by then.
+    const drop = -b.vy * 0.35 + 0.5 * BALL_GRAVITY * 0.35 * 0.35;
+    if (above - drop > BALL_REACH + JUMP_HEIGHT || above - drop < BALL_REACH) return;
+    const ahead = { x: b.pos.x + b.vel.x * 0.35, z: b.pos.z + b.vel.z * 0.35 };
+    if (dist(p.pos, ahead) > 0.45 + BALL_TOUCH_RADIUS) return;
+    const rival = sim.players.some((q) => q !== p && !q.ghost && sim.canTouch(q, b) && dist(q.pos, ahead) < 3);
+    if (!rival) return;
+    this.jumped = key;
+    if (this.rng.next() < (this.personality.reflex ?? 0.7)) input.jump = true;
+  }
+
+  /**
+   * Whether to go for the ball in the air, decided once per flight. The nearest bot always does.
+   * With more than two bots playing, any other bot that can get there in time races for it half
+   * the time, and the rest play for the return.
+   */
+  private chase: { key: string; go: boolean } | null = null;
+  private goesFor(f: BallField, b: Ball): boolean {
+    const sim = this.sim;
+    const p = this.player;
+    if (!sim.canTouch(p, b)) return false;
+    const key = `${f.arena.id}:${b.lastTouch}:${b.streak}`;
+    if (this.chase?.key === key) return this.chase.go;
+    let go = this.isCatcher(f, b);
+    const bots = sim.players.filter((q) => !q.isHuman && !q.ghost && this.playsAt(q, f)).length + 1;
+    if (!go && bots > 2) {
+      // Time until it comes down to catching height where it is headed.
+      const ty = sim.world.groundAt(b.target) + BALL_CATCH_HEIGHT;
+      const left = (b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * BALL_GRAVITY * (b.y - ty)))) / BALL_GRAVITY;
+      const reach = dist(p.pos, b.target) / sprintSpeed(p.skills);
+      go = reach < left && this.rng.next() < 0.5;
+    }
+    this.chase = { key, go };
+    return go;
+  }
+
+  /**
+   * Whether this bot is the nearest to go for the ball: nearest to where it comes down, of the
    * bots allowed to touch it. Bots take turns among themselves, but never wait for a human:
    * if a human gets there first, the human catches it.
    */

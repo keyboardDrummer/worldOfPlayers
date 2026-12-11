@@ -51,6 +51,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
+| Space | Jump, about a meter high; costs a little stamina |
 | E (hold) | Start a hunt or shoot at the marker stone, or borrow a catapult there; serve at a keep-up post; take a totem's quest; revive as a ghost; pick a flower |
 | F or click | Attack (sword or bow), sling a stone (catapult) or raise the shield, toward where the camera looks; hold to keep the shield up |
 | Mouse up, or R / V | Look up (and down). Past level the camera stops sinking and tilts up, so you can aim up into the trees |
@@ -96,16 +97,19 @@ with a beach ball on top: violet when free, magenta during a rally, grey for a m
 | --- | --- |
 | Serve | Press E at the post. The ball flies toward where you look |
 | Touch | A falling ball that comes down on a player bounces off toward where that player faces. On a keep-up field your character faces where the camera looks, so the mouse aims |
-| Too far to catch yourself | Every touch sends the ball about 12 m in an arc of about 2 s. Whoever touched it last cannot touch it again, so you always need someone else |
-| Bounces scatter | A bounce veers up to about 17° off where you face and flies 9 to 15 m, so the catcher has to read it and run |
+| Too far to catch yourself | Every touch sends the ball about 12 m in an arc of under 2 s. Whoever touched it last cannot touch it again, so you always need someone else |
+| Bounces scatter | A bounce veers up to about 23° off where you face and flies 8 to 16 m, so the catcher has to read it and run |
+| Jump | Space jumps about a meter. A jump lifts your reach, so you touch a falling ball before someone standing next to you, and take the catch (and its Prestige) |
 | Catch | Pays the passer and the catcher the same: 10 Prestige each, ×2 for the second catch in a row, then ×3 at most |
 | Drop | The ball touching the ground ends the rally and the streak; the post rests 3 s |
 | Arenas stay open | Anyone except the last toucher may catch, including passers-by, and a devil can cut the catcher down |
 | Help | The ball casts a shadow, and a ring on the ground marks where it comes down |
 
 Bots play it too. The bot allowed to touch the ball that is nearest to where it comes down runs there and
-turns toward whoever stands about a pass away; the others wait on a ring around the post, and the bot nearest
-the post serves as soon as someone is in place to catch. Bots take turns among themselves but never wait for a
+turns toward whoever stands about a pass away. With more than two bots they compete: each other bot that can
+get there in time races for the ball half the time, jumping for it when someone else is close too, and
+otherwise plays for the return, a pass away from where this ball will be caught. With no ball in the air they
+wait on a ring around the post, and the bot nearest the post serves as soon as someone is in place to catch. Bots take turns among themselves but never wait for a
 human: a human who gets to the ball or the post first simply plays it. Bots misjudge where the ball lands by up
 to about a meter and a half (less with good Sight, more when careless), so rallies end. Keep-up needs company,
 so bots rarely start at an empty field; a human at a field draws them in. The numbers live in the

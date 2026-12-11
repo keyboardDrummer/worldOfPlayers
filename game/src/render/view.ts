@@ -905,7 +905,7 @@ export class WorldView {
         });
       }
       const at = this.near(p.pos);
-      pv.root.position.set(at.x, w.groundAt(p.pos), at.z);
+      pv.root.position.set(at.x, w.groundAt(p.pos) + (p.jumpY ?? 0), at.z);
       // Turn and change pace smoothly: AI steering adjusts many times a second, and
       // drawing every small change made heads and bodies stutter.
       pv.yaw += angleDiff(p.facing, pv.yaw) * Math.min(1, dt * (p.action ? 25 : 12));

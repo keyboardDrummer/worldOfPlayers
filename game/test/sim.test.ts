@@ -33,6 +33,8 @@ import {
   MAX_STREAK_MULTIPLIER,
   PRESTIGE_PER_PASS,
   ballMultiplier,
+  BALL_REACH,
+  BALL_CATCH_HEIGHT,
 } from '../src/sim/sim';
 import { isValidBuild } from '../src/sim/skills';
 import { World } from '../src/sim/world';
@@ -642,12 +644,59 @@ describe('keep-up', () => {
     expect(f.ball!.streak).toBe(0);
   });
 
+  it('a jump meets the ball earlier, before someone standing where it comes down', () => {
+    // Record where the served ball flies, with nobody in the way.
+    const trace: { t: number; pos: { x: number; z: number }; above: number }[] = [];
+    {
+      const { sim, f, a } = field();
+      a.input = { ...emptyInput(), interact: true, face: 0 };
+      sim.step(DT);
+      a.pos = v(a.pos.x + 40, a.pos.z);
+      a.input = emptyInput();
+      while (f.ball) {
+        const above = f.ball.y - sim.world.groundAt(f.ball.pos);
+        // Only the way down to where B waits, not past it.
+        if (f.ball.vy < 0 && above > BALL_CATCH_HEIGHT) trace.push({ t: sim.time, pos: { ...f.ball.pos }, above });
+        sim.step(DT);
+      }
+    }
+    const play = (at: { x: number; z: number }, jumpAt: number | null) => {
+      const { sim, f, a, b } = field();
+      const c = sim.addPlayer({ name: 'C', color: 0, skills: build, pos: v(0, 0) });
+      a.input = { ...emptyInput(), interact: true, face: 0 };
+      sim.step(DT);
+      a.pos = v(a.pos.x + 40, a.pos.z);
+      a.input = emptyInput();
+      b.pos = { ...f.ball!.target }; // B waits where it comes down
+      c.pos = { ...at }; // C stands further up its path
+      let jumped = false;
+      while (f.ball && f.ball.streak === 0) {
+        if (jumpAt !== null && !jumped && sim.time >= jumpAt) {
+          c.input = { ...emptyInput(), jump: true };
+          jumped = true;
+        }
+        sim.step(DT);
+      }
+      return f.ball?.lastTouch === c.id ? 'C' : f.ball?.lastTouch === b.id ? 'B' : 'nobody';
+    };
+    // The latest spot on its way down where C, standing, cannot reach it before B does.
+    let i = trace.length - 1;
+    while (i > 0 && play(trace[i].pos, null) !== 'B') i--;
+    const spot = trace[i];
+    expect(spot.above).toBeGreaterThan(BALL_REACH);
+    expect(play(spot.pos, null)).toBe('B');
+    // From there, a well-timed jump gets C the ball first.
+    const wins = [0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15, 0.1].filter((lead) => play(spot.pos, spot.t - lead) === 'C');
+    expect(wins.length).toBeGreaterThan(0);
+  });
+
   it('a bystander can intercept: anyone but the last toucher may catch', () => {
     const { sim, f, a, b } = field();
     const c = sim.addPlayer({ name: 'C', color: 0, skills: build, pos: v(0, 0) });
     a.input = { ...emptyInput(), interact: true, face: 0 };
     sim.step(DT);
     a.input = emptyInput();
+    a.pos = v(a.pos.x + 40, a.pos.z); // out of the way: B passes to whoever is there
     catchAt(sim, f, b, Math.PI);
     catchAt(sim, f, c, 0); // C was never in the rally, and still keeps it going
     expect(f.ball!.streak).toBe(2);
