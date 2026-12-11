@@ -104,7 +104,11 @@ describe('cosmetics shop', () => {
     const bot = sim.players[1];
     bot.coins = 500;
     bot.ghost = true;
-    bot.pos = { ...sim.shops[0].pos, x: sim.shops[0].pos.x + 12 };
+    // Right between a shop and a revival totem: the shop is on the way.
+    const shop = sim.shops[0];
+    const totem = sim.totems.find((t) => t.kind === 'revive')!;
+    totem.pos = { ...shop.pos, x: shop.pos.x - 15 };
+    bot.pos = { ...shop.pos, x: shop.pos.x + 12 };
     for (let t = 0; t < 30 && bot.owned.length === 0; t += DT) {
       ai.update(DT);
       sim.step(DT);

@@ -26,8 +26,10 @@ import { NavGrid } from './nav';
 import { sightRange } from './skills';
 import { COSMETICS } from './cosmetics';
 
-/** A ghost bot visits a shop on its way back when one is this close, and it has the coins. */
-const SHOP_DETOUR = 70;
+/** A ghost bot visits a shop when it is roughly on the way to a revival totem: at most this many meters out of its way. */
+const SHOP_DETOUR = 30;
+/** And gives up on shopping after this long. */
+const SHOP_PATIENCE = 20;
 
 /**
  * AI players.
@@ -324,7 +326,7 @@ export class BotBrain {
     }
   }
 
-  /** Walk to a free hunt spot's marker and start the hunt there. */
+  /** Walk to a free hunt spot's totem and start the hunt there. */
   private claim(input: PlayerInput) {
     const p = this.player;
     const spot = this.spot ?? this.sim.nearestHunt(p.pos)!;
@@ -358,7 +360,7 @@ export class BotBrain {
     return n;
   }
 
-  /** Walk to a shoot spot's marker: start the shoot there, or borrow a catapult for one that runs. */
+  /** Walk to a shoot spot's totem: start the shoot there, or borrow a catapult for one that runs. */
   private goToRange(input: PlayerInput) {
     const p = this.player;
     const r = (this.goal as { spot: ShootSpot }).spot;
@@ -532,12 +534,15 @@ export class BotBrain {
     if (!this.shopTarget) {
       this.shopped = true; // decide once per death
       const shop = sim.shops.reduce<Shop | undefined>((a, s) => (!a || dist(p.pos, s.pos) < dist(p.pos, a.pos) ? s : a), undefined);
-      if (!shop || dist(p.pos, shop.pos) > SHOP_DETOUR) return false;
+      if (!shop) return false;
+      const revive = sim.totems.filter((t) => t.kind === 'revive');
+      const toTotem = (from: Vec2) => Math.min(Infinity, ...revive.map((t) => dist(from, t.pos)));
+      if (dist(p.pos, shop.pos) + toTotem(shop.pos) > toTotem(p.pos) + SHOP_DETOUR) return false;
       const affordable = COSMETICS.filter((c) => !p.owned.includes(c.id) && sim.priceFor(p, c.id) <= p.coins);
       if (!affordable.length) return false;
       const free = affordable.filter((c) => !p.outfit[c.slot]);
       const pool = free.length ? free : affordable;
-      this.shopTarget = { shop, item: this.rng.pick(pool).id, until: sim.time + 60 };
+      this.shopTarget = { shop, item: this.rng.pick(pool).id, until: sim.time + SHOP_PATIENCE };
       this.shopped = false;
     }
     const { shop, item } = this.shopTarget;
@@ -858,7 +863,7 @@ export class BotBrain {
     // Steer around tree trunks (and the marker) a few meters ahead.
     const obstacles = [
       ...this.sim.world.obstaclesNear(p.pos, 4).map((o) => ({ pos: o.pos, r: o.radius })),
-      ...this.sim.hunts.filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
+      ...[...this.sim.hunts, ...this.sim.ranges].filter((h) => dist(h.arena.center, p.pos) < 6).map((h) => ({ pos: h.arena.center, r: 0.6 })),
       ...this.sim.totems.filter((t) => dist(t.pos, p.pos) < 6 && !(this.goal?.kind === 'totem' && this.goal.totem === t)).map((t) => ({ pos: t.pos, r: 0.55 })),
     ];
     for (const o of obstacles) {

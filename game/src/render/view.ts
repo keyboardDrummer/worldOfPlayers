@@ -78,10 +78,16 @@ interface ShopView {
 /** The shops' colour: a ghostly violet. */
 export const SHOP_COLOR = 0xc77dff;
 
+/** Which sport a game totem stands for. */
+type Sport = 'flowers' | 'pigeons';
+
 interface HuntMarker {
   group: THREE.Group;
   ring: THREE.Mesh;
-  flag: THREE.Mesh;
+  /** A glowing band around the pedestal in the game's state colour. */
+  band: THREE.Mesh;
+  /** What sits on top (the bouquet or the pigeon): it moves a little, so it looks alive. */
+  sway: THREE.Object3D;
   beacon: THREE.Mesh;
   boundary: THREE.Mesh | null;
   arenaId: number;
@@ -162,6 +168,66 @@ const ARROW_GEO = {
 
 const STONE_GEO = new THREE.DodecahedronGeometry(0.07, 0);
 const STONE_MAT = new THREE.MeshLambertMaterial({ color: 0x8a8578 });
+
+/** A pigeon model facing +z, about 0.5 m long, with its wings on pivots for flapping. */
+function buildPigeon(): { root: THREE.Group; wings: THREE.Object3D[] } {
+  const root = new THREE.Group();
+  const L = PIGEON_LOOK;
+  const body = new THREE.Mesh(L.body, L.grey);
+  body.scale.set(1, 0.9, 1.35);
+  const head = new THREE.Mesh(L.head, L.dark);
+  head.position.set(0, 0.15, 0.17);
+  const neck = new THREE.Mesh(L.head, L.neck);
+  neck.scale.setScalar(0.9);
+  neck.position.set(0, 0.08, 0.13);
+  const beak = new THREE.Mesh(L.beak, L.beakMat);
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, 0.14, 0.29);
+  const tail = new THREE.Mesh(L.tail, L.dark);
+  tail.position.set(0, 0.02, -0.27);
+  tail.rotation.x = -0.25;
+  root.add(body, neck, head, beak, tail);
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(L.eye, EYE_MAT);
+    eye.position.set(0.07 * side, 0.18, 0.23);
+    root.add(eye);
+  }
+  const wings: THREE.Object3D[] = [];
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0.1 * side, 0.06, 0);
+    const wing = new THREE.Mesh(L.wing, L.dark);
+    wing.scale.set(1.5, 0.18, 0.9);
+    wing.position.x = 0.17 * side;
+    pivot.add(wing);
+    root.add(pivot);
+    wings.push(pivot);
+  }
+  return { root, wings };
+}
+
+const BOUQUET_COLORS = [0xff5fa2, 0xffd23f, 0xb084ff, 0xff7b39, 0xffffff, 0x6ad1ff];
+
+/** A big flower for the flower hunt's totem: a stem, a ring of petals and a yellow heart. */
+function bigFlower(color: number, stemLength: number): THREE.Group {
+  const g = new THREE.Group();
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, stemLength, 6), lambert(0x3c8a2e));
+  stem.position.y = stemLength / 2;
+  g.add(stem);
+  const petalMat = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.25 });
+  const petal = new THREE.SphereGeometry(0.13, 10, 8);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const p = new THREE.Mesh(petal, petalMat);
+    p.position.set(Math.sin(a) * 0.15, stemLength, Math.cos(a) * 0.15);
+    p.scale.set(1, 0.45, 1);
+    g.add(p);
+  }
+  const heart = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), lambert(0xffe066));
+  heart.position.y = stemLength + 0.03;
+  g.add(heart);
+  return g;
+}
 
 function makeBeacon(color: number, radius: number) {
   const beacon = new THREE.Mesh(
@@ -486,19 +552,102 @@ export class WorldView {
     return g;
   }
 
-  /** The marker stone, flag and light beam in the middle of a hunt spot. */
-  private buildMarker(): HuntMarker {
+  /**
+   * The totem in the middle of a game's area, where you start (or join) the game: a
+   * stone pedestal with what the game is about on top, so it is recognisable from
+   * afar. The flower hunt has a basket full of flowers, the pigeon shoot a big pigeon
+   * on a perch with a catapult leaning against it.
+   */
+  private buildMarker(sport: Sport): HuntMarker {
     const group = new THREE.Group();
-    const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.65, 1.2, 8), lambert(0x9a9a92, true));
-    stone.position.y = 0.5;
-    stone.castShadow = true;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2), lambert(0x8a6a42));
-    pole.position.y = 2.1;
-    const flag = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.2, 0.7),
-      new THREE.MeshLambertMaterial({ color: 0x55cc55, side: THREE.DoubleSide }),
-    );
-    flag.position.set(0.62, 3.3, 0);
+    const shadow = (o: THREE.Object3D) => {
+      o.traverse((c) => {
+        if (c instanceof THREE.Mesh) c.castShadow = true;
+      });
+      return o;
+    };
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.62, 1.0, 8), lambert(0x9a9a92, true));
+    pedestal.position.y = 0.5;
+    pedestal.castShadow = true;
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.06, 8, 28), new THREE.MeshBasicMaterial({ color: 0x55cc55 }));
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.82;
+    const sway = new THREE.Group();
+    sway.position.y = 1.0;
+    const wood = lambert(0x8a5a2e);
+    if (sport === 'flowers') {
+      // A wicker basket...
+      const wicker = new THREE.MeshLambertMaterial({ color: 0xc8954f, side: THREE.DoubleSide, flatShading: true });
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.42, 0.55, 16, 1, true), wicker);
+      basket.position.y = 0.28;
+      const bottom = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 16), wicker);
+      bottom.position.y = 0.02;
+      sway.add(basket, bottom);
+      for (const [y, r, t] of [
+        [0.13, 0.47, 0.025],
+        [0.32, 0.53, 0.025],
+        [0.55, 0.6, 0.045],
+      ]) {
+        const weave = new THREE.Mesh(new THREE.TorusGeometry(r, t, 6, 28), wood);
+        weave.rotation.x = Math.PI / 2;
+        weave.position.y = y;
+        sway.add(weave);
+      }
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 6, 22, Math.PI), wood);
+      handle.position.y = 0.55;
+      sway.add(handle);
+      // ...full of big flowers, leaning out.
+      const n = BOUQUET_COLORS.length;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + 0.3;
+        const f = bigFlower(BOUQUET_COLORS[i], 0.85 + (i % 3) * 0.2);
+        f.position.set(Math.sin(a) * 0.22, 0.2, Math.cos(a) * 0.22);
+        f.rotation.set(Math.cos(a) * 0.35, 0, -Math.sin(a) * 0.35);
+        sway.add(f);
+      }
+      const middle = bigFlower(0xff5fa2, 1.35);
+      middle.position.y = 0.2;
+      sway.add(middle);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        const leaf = new THREE.Mesh(CHAR_GEO.leaf, LEAF_MAT);
+        leaf.scale.set(3.2, 1, 1.6);
+        leaf.position.set(Math.sin(a) * 0.5, 0.58, Math.cos(a) * 0.5);
+        leaf.rotation.y = a + Math.PI / 2;
+        leaf.rotation.z = 0.4;
+        sway.add(leaf);
+      }
+    } else {
+      // A perch with a big pigeon on it...
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.1, 8), wood);
+      post.position.y = 0.55;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.1, 8), wood);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.y = 1.1;
+      sway.add(post, bar);
+      const bird = buildPigeon().root;
+      bird.scale.setScalar(2.6);
+      bird.position.y = 1.5;
+      sway.add(bird);
+      // ...and a catapult leaning against the pedestal.
+      const catapult = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.6, 8), wood);
+      handle.position.y = 0.3;
+      catapult.add(handle);
+      for (const side of [-1, 1]) {
+        const prong = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.4, 8), wood);
+        prong.position.set(0.12 * side, 0.75, 0);
+        prong.rotation.z = -0.4 * side;
+        catapult.add(prong);
+      }
+      const rubber = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.03), lambert(0xc0392b));
+      rubber.position.y = 0.93;
+      catapult.add(rubber);
+      catapult.position.set(0, 0, 0.66);
+      catapult.rotation.x = -0.3;
+      group.add(shadow(catapult));
+    }
+    shadow(sway);
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(2.2, 2.6, 48),
       new THREE.MeshBasicMaterial({ color: 0x55cc55, transparent: true, opacity: 0.7, depthWrite: false }),
@@ -506,10 +655,10 @@ export class WorldView {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.12;
     const beacon = makeBeacon(0x55cc55, 0.6);
-    // No floating label: the flag and light beam mark the spot.
-    group.add(stone, pole, flag, ring, beacon);
+    // No floating label: the totem and the light beam mark the spot.
+    group.add(pedestal, band, sway, ring, beacon);
     this.scene.add(group);
-    return { group, ring, flag, beacon, boundary: null, arenaId: -1 };
+    return { group, ring, band, sway, beacon, boundary: null, arenaId: -1 };
   }
 
   /** A soft glowing ring on the ground marks the edge of a hunt area (no fence). */
@@ -967,7 +1116,7 @@ export class WorldView {
     }
 
     // Hunt spots: boundary ring and marker. Green when free, pink while a hunt runs, grey while resting.
-    while (this.markers.length < sim.hunts.length) this.markers.push(this.buildMarker());
+    while (this.markers.length < sim.hunts.length) this.markers.push(this.buildMarker('flowers'));
     this.markers.forEach((m, i) => {
       const h = sim.hunts[i];
       m.group.visible = !!h;
@@ -980,17 +1129,19 @@ export class WorldView {
       let color = 0x55cc55;
       if (h.game) color = 0xff5fa2;
       else if (sim.time < h.freeAt) color = 0x999999;
-      for (const o of [m.ring, m.flag, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      for (const o of [m.ring, m.band, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
       (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
       (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.15 * Math.sin(time * 2);
       // The beacon guides players from afar and fades when you are close.
       const dm = dist(me.pos, h.arena.center);
       (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
-      m.flag.rotation.y = Math.sin(time * 2) * 0.25;
+      // The bouquet sways in the breeze.
+      m.sway.rotation.z = Math.sin(time * 1.6 + i) * 0.05;
+      m.sway.rotation.x = Math.sin(time * 1.1 + i * 2) * 0.04;
     });
 
     // Pigeon shoot spots: blue when free, orange while a shoot runs, grey while resting.
-    while (this.shootMarkers.length < sim.ranges.length) this.shootMarkers.push(this.buildMarker());
+    while (this.shootMarkers.length < sim.ranges.length) this.shootMarkers.push(this.buildMarker('pigeons'));
     this.shootMarkers.forEach((m, i) => {
       const r = sim.ranges[i];
       m.group.visible = !!r;
@@ -1001,12 +1152,13 @@ export class WorldView {
       m.group.position.set(c.x, w.terrainAt(c.x, c.z), c.z);
       m.boundary!.position.set(c.x, 0, c.z);
       const color = r.game ? SHOOT_COLORS.running : sim.time < r.freeAt ? SHOOT_COLORS.resting : SHOOT_COLORS.free;
-      for (const o of [m.ring, m.flag, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
+      for (const o of [m.ring, m.band, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
       (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
       (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.3 + 0.12 * Math.sin(time * 2);
       const dm = dist(me.pos, r.arena.center);
       (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
-      m.flag.rotation.y = Math.sin(time * 2) * 0.25;
+      // The pigeon looks around now and then.
+      m.sway.rotation.y = Math.round(Math.sin(time * 0.6 + i * 1.7) * 2) * 0.5;
     });
 
     // Pigeons: up in the trees (seen only within Sight), flapping between them, or tumbling down when hit.
@@ -1180,38 +1332,7 @@ export class WorldView {
   private pigeonView(pg: Pigeon): PigeonView {
     let pv = this.pigeonViews.get(pg.id);
     if (pv) return pv;
-    const root = new THREE.Group();
-    const L = PIGEON_LOOK;
-    const body = new THREE.Mesh(L.body, L.grey);
-    body.scale.set(1, 0.9, 1.35);
-    const head = new THREE.Mesh(L.head, L.dark);
-    head.position.set(0, 0.15, 0.17);
-    const neck = new THREE.Mesh(L.head, L.neck);
-    neck.scale.setScalar(0.9);
-    neck.position.set(0, 0.08, 0.13);
-    const beak = new THREE.Mesh(L.beak, L.beakMat);
-    beak.rotation.x = Math.PI / 2;
-    beak.position.set(0, 0.14, 0.29);
-    const tail = new THREE.Mesh(L.tail, L.dark);
-    tail.position.set(0, 0.02, -0.27);
-    tail.rotation.x = -0.25;
-    root.add(body, neck, head, beak, tail);
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(L.eye, EYE_MAT);
-      eye.position.set(0.07 * side, 0.18, 0.23);
-      root.add(eye);
-    }
-    const wings: THREE.Object3D[] = [];
-    for (const side of [-1, 1]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(0.1 * side, 0.06, 0);
-      const wing = new THREE.Mesh(L.wing, L.dark);
-      wing.scale.set(1.5, 0.18, 0.9);
-      wing.position.x = 0.17 * side;
-      pivot.add(wing);
-      root.add(pivot);
-      wings.push(pivot);
-    }
+    const { root, wings } = buildPigeon();
     // Drawn a bit larger than life, so a pigeon in a tree is a fair target on screen.
     root.scale.setScalar(0.001);
     this.scene.add(root);
