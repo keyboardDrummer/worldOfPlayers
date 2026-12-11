@@ -349,9 +349,7 @@ export class Guest {
     // The clock runs on between snapshots, so pigeons fly smoothly (the next snapshot resets it).
     sim.time += dt;
     // Keep-up balls fly on between snapshots.
-    for (const f of sim.fields) {
-      const b = f.ball;
-      if (!b) continue;
+    for (const b of sim.fields.flatMap((f) => f.balls)) {
       b.pos = wrap(v(b.pos.x + b.vel.x * dt, b.pos.z + b.vel.z * dt));
       b.y += b.vy * dt;
       b.vy -= BALL_GRAVITY * dt;

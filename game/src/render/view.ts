@@ -1020,7 +1020,8 @@ export class WorldView {
 
     // Keep-up fields: the post, the edge of the field, and the ball with its shadow and landing ring.
     while (this.fieldMarkers.length < sim.fields.length) this.fieldMarkers.push(this.buildFieldMarker());
-    while (this.ballViews.length < sim.fields.length) this.ballViews.push(this.makeBallView());
+    const balls = sim.fields.flatMap((f: BallField) => f.balls);
+    while (this.ballViews.length < balls.length) this.ballViews.push(this.makeBallView());
     sim.fields.forEach((f: BallField, i) => {
       const m = this.fieldMarkers[i];
       this.placeMarker(m, f.arena);
@@ -1028,14 +1029,15 @@ export class WorldView {
       const fc = this.near(f.arena.center);
       m.group.position.set(fc.x, w.terrainAt(fc.x, fc.z), fc.z);
       m.boundary!.position.set(fc.x, 0, fc.z);
-      const color = f.ball ? KEEPUP_COLORS.rally : sim.time < f.freeAt ? KEEPUP_COLORS.rest : KEEPUP_COLORS.free;
+      const color = f.balls.length ? KEEPUP_COLORS.rally : f.reserve > 0 ? KEEPUP_COLORS.free : KEEPUP_COLORS.rest;
       for (const o of [m.ring, m.beacon, m.boundary!]) (o.material as THREE.MeshBasicMaterial).color.setHex(color);
       (m.ring.material as THREE.MeshBasicMaterial).opacity = 0.5 + 0.3 * Math.sin(time * 3);
       (m.boundary!.material as THREE.MeshBasicMaterial).opacity = 0.3 + 0.1 * Math.sin(time * 2);
       const dm = dist(me.pos, f.arena.center);
       (m.beacon.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, Math.max(0, (dm - 15) / 60));
-      const bv = this.ballViews[i];
-      const b = f.ball;
+    });
+    this.ballViews.forEach((bv, i) => {
+      const b = balls[i];
       bv.ball.visible = bv.shadow.visible = bv.landing.visible = !!b;
       if (!b) return;
       const bp = this.near(b.pos);

@@ -259,7 +259,7 @@ function run(
     if (me.sense && me.sense.until !== lastSenseUntil) music.play('sense');
     lastSenseUntil = me.sense ? me.sense.until : -1;
     const g = sim.huntOf(me)?.game ?? sim.rangeOf(me)?.game;
-    const rally = sim.fieldOf(me)?.ball;
+    const rally = sim.fieldOf(me)?.balls.length;
     music.mood = me.quest
       ? me.quest.until - sim.time < 10 ? 'urgent' : 'hunt'
       : g ? (g.timeLeft < 15 ? 'urgent' : 'hunt')

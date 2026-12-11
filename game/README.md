@@ -51,7 +51,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 | WASD | Move (arrow keys also turn the camera) |
 | Mouse | Look around: click to lock the mouse, or drag. Wheel zooms |
 | Shift | Sprint (Running skill), costs stamina |
-| Space | Jump, about a meter high; costs a little stamina |
+| Space | Jump, about a meter high; costs a little stamina. On a keep-up field, the only way to touch a ball |
 | E (hold) | Start a hunt or shoot at the marker stone, or borrow a catapult there; serve at a keep-up post; take a totem's quest; revive as a ghost; pick a flower |
 | F or click | Attack (sword or bow), sling a stone (catapult) or raise the shield, toward where the camera looks; hold to keep the shield up |
 | Mouse up, or R / V | Look up (and down). Past level the camera stops sinking and tilts up, so you can aim up into the trees |
@@ -91,29 +91,31 @@ Players on very strict networks may need a TURN server, which this prototype doe
 ## Keep-up
 
 A second sport game, next to the flower hunts. Three keep-up fields stand on open grass, each marked by a post
-with a beach ball on top: violet when free, magenta during a rally, grey for a moment after a drop.
+with a beach ball on top: violet when free, magenta while balls are in the air.
 
 | Rule | In the prototype |
 | --- | --- |
-| Serve | Press E at the post. The ball flies toward where you look |
-| Touch | A falling ball that comes down on a player bounces off toward where that player faces. On a keep-up field your character faces where the camera looks, so the mouse aims |
+| Get a ball | Press E at the post. It tosses a ball up, to come down just in front of you; jump into it to serve it. The first touch pays nothing yet |
+| Jump to touch | You only touch a ball by jumping into it (Space, about a meter high, a little stamina). Standing, it falls past you. One ball per jump |
+| Touch | A ball you touch flies off toward where you face. On a keep-up field your character faces where the camera looks, so the mouse aims |
 | Too far to catch yourself | Every touch sends the ball about 12 m in an arc of under 2 s. Whoever touched it last cannot touch it again, so you always need someone else |
 | Bounces scatter | A bounce veers up to about 23° off where you face and flies 8 to 16 m, so the catcher has to read it and run |
-| Jump | Space jumps about a meter. A jump lifts your reach, so you touch a falling ball before someone standing next to you, and take the catch (and its Prestige) |
-| Catch | Pays the passer and the catcher the same: 10 Prestige each, ×2 for the second catch in a row, then ×3 at most |
-| Drop | The ball touching the ground ends the rally and the streak; the post rests 3 s |
+| Catch | Pays the passer and the catcher the same: 10 Prestige each, ×2 for the second catch in a row, then ×3 at most. Each ball keeps its own streak |
+| Several balls | The post hands out a ball every 1.2 s, so a crowd can keep several up at once. Two players can manage one, maybe two |
+| Reserve | A post holds 12 balls. A ball that touches the ground is gone. When the last one is down, the post moves somewhere else, with a fresh 12 |
 | Arenas stay open | Anyone except the last toucher may catch, including passers-by, and a devil can cut the catcher down |
-| Help | The ball casts a shadow, and a ring on the ground marks where it comes down |
+| Help | Every ball casts a shadow, and a ring on the ground marks where it comes down |
 
-Bots play it too. The bot allowed to touch the ball that is nearest to where it comes down runs there and
-turns toward whoever stands about a pass away. With more than two bots they compete: each other bot that can
-get there in time races for the ball half the time, jumping for it when someone else is close too, and
-otherwise plays for the return, a pass away from where this ball will be caught. With no ball in the air they
-wait on a ring around the post, and the bot nearest the post serves as soon as someone is in place to catch. Bots take turns among themselves but never wait for a
-human: a human who gets to the ball or the post first simply plays it. Bots misjudge where the ball lands by up
-to about a meter and a half (less with good Sight, more when careless), so rallies end. Keep-up needs company,
-so bots rarely start at an empty field; a human at a field draws them in. The numbers live in the
-keep-up section at the top of `src/sim/sim.ts`.
+Bots play it too. The balls in the air are shared out among the bots on the field: the one coming down first
+goes to the nearest bot, the next to the nearest of the others, and so on. A bot runs to where its ball comes
+down, turns toward whoever stands about a pass away, and jumps once a jump would meet the ball, after a short
+reaction time (longer with slow reflexes). With more than two bots they compete: a bot without a ball races
+another for one half the time, and otherwise plays for the return, a pass away from where a ball will be
+caught. They get another ball from the post while there are fewer than one per two players. Bots never wait for
+a human: a human who gets to the ball or the post first simply plays it. Bots misjudge where a ball lands by up
+to about two meters (less with good Sight, more when careless), and correct only part of that as it comes
+down, so rallies end. Keep-up needs company, so bots rarely start at an empty field; a human at a field draws
+them in. The numbers live in the keep-up section at the top of `src/sim/sim.ts`.
 
 ## Totems and fights
 

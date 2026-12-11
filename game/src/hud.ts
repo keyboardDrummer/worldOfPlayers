@@ -136,21 +136,27 @@ export class Hud {
         (g.emptyTime > 0 ? ` · <span class="warn">nobody in the area, it stops in ${fmt(15 - g.emptyTime)}</span>` : '');
     } else if (sim.fieldOf(me)) {
       const f = sim.fieldOf(me)!;
-      const b = f.ball;
+      const left = `${f.reserve} ball${f.reserve === 1 ? '' : 's'} left at the post`;
+      // The ball that comes down soonest, of those you may touch.
+      const b = f.balls.filter((x) => x.lastTouch !== me.id).sort((x, y) => dist(x.pos, x.target) - dist(y.pos, y.target))[0];
       if (b) {
         const mult = ballMultiplier(b.streak);
+        const n = f.balls.length;
         this.status.innerHTML =
-          `<b class="keepup">Keep-up</b> · ${b.streak} catch${b.streak === 1 ? '' : 'es'} in a row` +
-          ` · next catch <b>+${mult * PRESTIGE_PER_PASS}</b> for the passer and the catcher${mult === MAX_STREAK_MULTIPLIER ? ' (max)' : ''}` +
-          (b.lastTouch === me.id
-            ? ' · <span class="warn">you touched it last: someone else has to catch it</span>'
-            : ' · catch it where the ring is; it flies on where you look');
+          `<b class="keepup">Keep-up</b> · ${n} ball${n === 1 ? '' : 's'} in the air · ${left}` +
+          (b.lastTouch < 0
+            ? ' · a fresh ball: <b>jump</b> into it to serve it where you look'
+            : ` · ${b.streak} catch${b.streak === 1 ? '' : 'es'} in a row, next <b>+${mult * PRESTIGE_PER_PASS}</b>` +
+              ` for the passer and the catcher${mult === MAX_STREAK_MULTIPLIER ? ' (max)' : ''}` +
+              ' · <b>jump</b> into it at the ring; one ball per jump');
+      } else if (f.balls.length) {
+        this.status.innerHTML =
+          `<b class="keepup">Keep-up</b> · ${left} · <span class="warn">you touched the ball last: someone else has to catch it</span>`;
       } else {
         this.status.innerHTML =
-          sim.time < f.freeAt
-            ? 'Keep-up: the ball is back in a moment…'
-            : '<b class="keepup">Keep-up</b>: serve the ball at the post. It flies where you look, too far to catch yourself, ' +
-              'and every catch pays the passer and the catcher. Catches in a row pay up to ×3.';
+          '<b class="keepup">Keep-up</b>: get a ball at the post and <b>jump</b> into it to send it where you look, ' +
+          `too far to catch yourself. Every catch pays the passer and the catcher; catches in a row pay up to ×3. ${left}; ` +
+          'when they are gone, the post moves.';
       }
     } else {
       const running = sim.nearestHunt(me.pos, (h) => !!h.game);
@@ -198,7 +204,7 @@ export class Hud {
       prompt = "Press <kbd>E</kbd> for the angel's quest: a shield, and 60 seconds to disarm anyone armed";
     else if (nearQuestTotem && !me.ghost && me.quest) prompt = 'Finish your quest first';
     else if (me.ghost) prompt = '';
-    else if (sim.servable(me)) prompt = 'Press <kbd>E</kbd> to serve the ball toward where you look';
+    else if (sim.servable(me)) prompt = 'Press <kbd>E</kbd> for a ball, then <kbd>Space</kbd> to jump into it';
     else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
     else if (sim.rangeMarker(me))
       prompt = sim.rangeMarker(me)!.game
@@ -279,7 +285,7 @@ export class Hud {
     let best;
     let bestD = Infinity;
     for (const f of this.sim.fields) {
-      if (withBall && !f.ball) continue;
+      if (withBall && !f.balls.length) continue;
       const d = dist(this.me.pos, f.arena.center);
       if (d < bestD) {
         bestD = d;
@@ -452,7 +458,7 @@ export class Hud {
     // Keep-up fields: a round post mark, and the ball when one is in the air.
     for (const f of sim.fields) {
       const a = f.arena;
-      const col = f.ball ? KEEPUP_COLORS.rally : sim.time < f.freeAt ? KEEPUP_COLORS.rest : KEEPUP_COLORS.free;
+      const col = f.balls.length ? KEEPUP_COLORS.rally : f.reserve > 0 ? KEEPUP_COLORS.free : KEEPUP_COLORS.rest;
       ctx.strokeStyle = col;
       ctx.lineWidth = 2 * k;
       ctx.beginPath();
@@ -462,11 +468,11 @@ export class Hud {
       ctx.beginPath();
       ctx.arc(tx(a.center.x), tz(a.center.z), 3.5 * k, 0, Math.PI * 2);
       ctx.fill();
-      if (f.ball) {
+      for (const b of f.balls) {
         ctx.fillStyle = '#fff';
         ctx.strokeStyle = KEEPUP_COLORS.rally;
         ctx.beginPath();
-        ctx.arc(tx(f.ball.pos.x), tz(f.ball.pos.z), 3 * k, 0, Math.PI * 2);
+        ctx.arc(tx(b.pos.x), tz(b.pos.z), 3 * k, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }

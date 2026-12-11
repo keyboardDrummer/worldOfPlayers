@@ -146,8 +146,10 @@ export const CATAPULT_LEASH = 6;
 
 // ---- keep-up ---------------------------------------------------------------------
 /**
- * Keep-up: a ball must be kept in the air. Touching it sends it flying where you face,
- * too far to reach yourself, so scoring always takes someone else to catch it.
+ * Keep-up: balls must be kept in the air. You touch a ball only by jumping into it, one
+ * ball per jump, and it flies on where you face, too far to reach yourself, so scoring
+ * always takes someone else to catch it. A post holds a reserve of balls and hands them
+ * out one at a time; a crowd can keep several up at once. An empty post moves elsewhere.
  */
 export const BALL_FIELDS = 3;
 /** Radius of the open ground around a keep-up post. */
@@ -163,10 +165,14 @@ export const BALL_GRAVITY = 8;
  */
 export const BALL_SCATTER_ANGLE = 0.4;
 export const BALL_SCATTER_DIST = 0.33;
-/** Height above the feet where a ball comes down to be caught. */
-export const BALL_CATCH_HEIGHT = 1.3;
-/** A falling ball within this height above the feet and this horizontal distance touches a player. */
+/** Height above the ground where a ball comes down to be caught (by someone jumping). */
+export const BALL_CATCH_HEIGHT = 1.8;
+/**
+ * A falling ball within this height above the feet and this horizontal distance touches a
+ * player, but only one in the air (at least JUMP_MIN_HEIGHT up), and only one ball per jump.
+ */
 export const BALL_REACH = 2.6;
+export const JUMP_MIN_HEIGHT = 0.25;
 export const BALL_TOUCH_RADIUS = 0.7;
 export const BALL_SERVE_RANGE = 2.4;
 /**
@@ -175,10 +181,16 @@ export const BALL_SERVE_RANGE = 2.4;
  */
 export const PRESTIGE_PER_PASS = 10;
 export const MAX_STREAK_MULTIPLIER = 3;
-export const BALL_REST_SECONDS = 3;
+/** Balls a post holds. When they are all used up, the post moves somewhere else. */
+export const BALL_RESERVE = 12;
+/** Seconds between two balls from the same post. */
+export const BALL_DISPENSE_DELAY = 1.2;
+/** A tossed ball comes down this far in front of whoever asked for it, this long after. */
+export const BALL_TOSS_DIST = 1.2;
+export const BALL_TOSS_TIME = 1.1;
 /**
- * Jumping (Space) lifts your reach, so you touch a falling ball before someone
- * standing next to you. About a meter high and 0.7 s in the air; it costs a little stamina.
+ * Jumping (Space): about a meter high and 0.7 s in the air; it costs a little stamina.
+ * A higher jump also reaches a ball before someone else does.
  */
 export const JUMP_SPEED = 5.5;
 export const JUMP_GRAVITY = 16;
@@ -270,6 +282,8 @@ export interface Player {
   /** Height of a jump above the ground, and its vertical speed (both 0 when standing). */
   jumpY: number;
   jumpVy: number;
+  /** Whether this jump already touched a ball: one ball per jump. */
+  jumpTouched: boolean;
   /** The last sword strike of a combo, and until when the next press continues it. */
   combo: { step: number; until: number } | null;
   stats: { picked: number; trampled: number; games: number; kills: number; deaths: number; disarms: number; pigeons: number };
@@ -277,12 +291,13 @@ export interface Player {
 }
 
 export interface Ball {
+  id: number;
   pos: Vec2;
   /** Height above sea level. */
   y: number;
   vel: Vec2;
   vy: number;
-  /** Who touched it last: they cannot touch it again until someone else has. */
+  /** Who touched it last: they cannot touch it again until someone else has. -1 for a ball just tossed out. */
   lastTouch: number;
   /** Catches in a row so far; the next catch pays ballMultiplier(streak) times. */
   streak: number;
@@ -292,11 +307,13 @@ export interface Ball {
   earned: Record<number, number>;
 }
 
-/** A keep-up post with open ground around it. One ball at a time. */
+/** A keep-up post with open ground around it, and the balls in the air there. */
 export interface BallField {
   arena: Arena;
-  ball: Ball | null;
-  /** The ball can be served again from this time. */
+  balls: Ball[];
+  /** Balls the post has left to hand out. */
+  reserve: number;
+  /** The post can hand out the next ball from this time. */
   freeAt: number;
 }
 
@@ -445,6 +462,7 @@ export interface GameResult {
 
 export type EventKind = 'info' | 'good' | 'bad';
 export type EventType =
+  | 'post'
   | 'claim'
   | 'pick'
   | 'trample'
@@ -550,7 +568,7 @@ export class Sim {
     for (let i = 0; i < (opts.ballFields ?? BALL_FIELDS); i++) {
       // The first field is not too far from the start.
       const a = this.findFieldSite(fieldRng, i === 0 ? world.spawnPoint : undefined);
-      if (a) this.fields.push({ arena: a, ball: null, freeAt: 0 });
+      if (a) this.fields.push({ arena: a, balls: [], reserve: BALL_RESERVE, freeAt: 0 });
     }
     const counts = { ...TOTEM_COUNTS, ...opts.totems };
     for (const kind of ['revive', 'devil', 'angel'] as TotemKind[]) {
@@ -607,6 +625,7 @@ export class Sim {
       safeUntil: 0,
       jumpY: 0,
       jumpVy: 0,
+      jumpTouched: false,
       combo: null,
       stats: { picked: 0, trampled: 0, games: 0, kills: 0, deaths: 0, disarms: 0, pigeons: 0 },
       input: emptyInput(),
@@ -762,7 +781,7 @@ export class Sim {
     for (const p of [...this.players]) this.stepPlayer(p, dt);
     this.stepPigeons();
     this.stepArrows(dt);
-    for (const f of this.fields) this.stepBall(f, dt);
+    for (const f of this.fields) this.stepField(f, dt);
     this.resolveCollisions();
     // The map wraps around: whoever walked off one edge comes back in at the other.
     for (const p of this.players) p.pos = wrap(p.pos);
@@ -1227,10 +1246,12 @@ export class Sim {
 
   // ---- keep-up ------------------------------------------------------------------
 
-  /** The keep-up field whose post the player stands at, if a ball can be served there now. */
+  /** The keep-up field whose post the player stands at, if it can hand out a ball now. */
   servable(p: Player): BallField | undefined {
     if (p.ghost) return undefined;
-    return this.fields.find((f) => !f.ball && this.time >= f.freeAt && dist(p.pos, f.arena.center) <= BALL_SERVE_RANGE);
+    return this.fields.find(
+      (f) => f.reserve > 0 && this.time >= f.freeAt && dist(p.pos, f.arena.center) <= BALL_SERVE_RANGE,
+    );
   }
 
   /** The keep-up field a player is on (with some margin), if any. */
@@ -1243,6 +1264,7 @@ export class Sim {
   private stepJump(p: Player, input: PlayerInput, dt: number) {
     if (input.jump && !p.ghost && p.jumpY === 0 && p.jumpVy === 0 && p.stamina >= JUMP_STAMINA) {
       p.jumpVy = JUMP_SPEED;
+      p.jumpTouched = false;
       p.stamina -= JUMP_STAMINA;
       p.pickTarget = null;
       p.pickProgress = 0;
@@ -1262,17 +1284,36 @@ export class Sim {
     return !p.ghost && p.id !== b.lastTouch;
   }
 
-  /** Serving counts as the first touch: the server sends it toward where they face, and cannot catch it. */
+  /**
+   * The post tosses a ball up, to come down just in front of whoever asked for it:
+   * they jump into it to send it on. Its first touch pays nothing; the catch after it does.
+   */
   private serve(f: BallField, p: Player) {
     const c = f.arena.center;
-    const y = this.world.groundAt(c) + BALL_CATCH_HEIGHT + 0.6;
-    const ball: Ball = { pos: { ...c }, y, vel: v(0, 0), vy: 0, lastTouch: p.id, streak: 0, target: { ...c }, earned: {} };
-    this.launch(ball, c, p.facing);
-    f.ball = ball;
+    const from = { ...c };
+    const y = this.world.groundAt(c) + 2.2;
+    const target = wrap(add(p.pos, scale(fromHeading(p.facing), BALL_TOSS_DIST)));
+    const ty = this.world.groundAt(target) + BALL_CATCH_HEIGHT;
+    const T = BALL_TOSS_TIME;
+    const ball: Ball = {
+      id: this.nextBallId++,
+      pos: from,
+      y,
+      vel: scale(sub(target, from), 1 / T),
+      vy: (ty - y + 0.5 * BALL_GRAVITY * T * T) / T,
+      lastTouch: -1,
+      streak: 0,
+      target,
+      earned: {},
+    };
+    f.balls.push(ball);
+    f.reserve--;
+    f.freeAt = this.time + BALL_DISPENSE_DELAY;
     p.pickTarget = null;
     p.pickProgress = 0;
-    this.log('serve', `${p.name} served a keep-up ball`, 'info', [p.id], c);
+    this.log('serve', `${p.name} got a keep-up ball (${f.reserve} left)`, 'info', [p.id], c);
   }
+  private nextBallId = 1;
 
   /**
    * Sends the ball from a point toward a heading, to come down about BALL_PASS_DIST away.
@@ -1291,9 +1332,21 @@ export class Sim {
     b.target = target;
   }
 
-  private stepBall(f: BallField, dt: number) {
-    const b = f.ball;
-    if (!b) return;
+  private stepField(f: BallField, dt: number) {
+    for (const b of [...f.balls]) this.stepBall(f, b, dt);
+    // An empty post moves somewhere else, with a full reserve.
+    if (f.reserve <= 0 && f.balls.length === 0) {
+      const a = this.findFieldSite(this.rng);
+      if (!a) return;
+      const from = f.arena.center;
+      f.arena = a;
+      f.reserve = BALL_RESERVE;
+      f.freeAt = this.time + BALL_DISPENSE_DELAY;
+      this.log('post', `A keep-up post ran out of balls and moved ${Math.round(dist(from, a.center))} m`, 'info', [], a.center);
+    }
+  }
+
+  private stepBall(f: BallField, b: Ball, dt: number) {
     b.pos = wrap(add(b.pos, scale(b.vel, dt)));
     b.y += b.vy * dt - 0.5 * BALL_GRAVITY * dt * dt;
     b.vy -= BALL_GRAVITY * dt;
@@ -1302,25 +1355,33 @@ export class Sim {
       let best: Player | undefined;
       let bestD = PLAYER_RADIUS + BALL_TOUCH_RADIUS;
       for (const p of this.players) {
-        if (!this.canTouch(p, b)) continue;
+        // Only in the air, and one ball per jump.
+        if (!this.canTouch(p, b) || p.jumpY < JUMP_MIN_HEIGHT || p.jumpTouched) continue;
         const d = dist(p.pos, b.pos);
         if (d > bestD) continue;
-        // A jump lifts your reach: you touch a falling ball before someone standing next to you.
         const above = b.y - this.world.groundAt(p.pos) - p.jumpY;
         if (above < 0.2 || above > BALL_REACH) continue;
         best = p;
         bestD = d;
       }
       if (best) {
+        best.jumpTouched = true;
         this.catchBall(b, best);
         return;
       }
     }
-    if (b.y <= this.world.groundAt(b.pos) + 0.15) this.dropBall(f);
+    if (b.y <= this.world.groundAt(b.pos) + 0.15) this.dropBall(f, b);
   }
 
   /** A catch pays the passer and the catcher the same, then the ball flies on where the catcher faces. */
   private catchBall(b: Ball, p: Player) {
+    // A ball fresh from the post: the first touch sends it on, and pays nothing yet.
+    if (b.lastTouch < 0) {
+      b.lastTouch = p.id;
+      this.launch(b, p.pos, p.facing);
+      this.log('serve', `${p.name} served a keep-up ball`, 'info', [p.id], b.pos);
+      return;
+    }
     const passer = this.player(b.lastTouch);
     const mult = ballMultiplier(b.streak);
     const pts = PRESTIGE_PER_PASS * mult;
@@ -1343,10 +1404,8 @@ export class Sim {
     this.launch(b, p.pos, p.facing);
   }
 
-  private dropBall(f: BallField) {
-    const b = f.ball!;
-    f.ball = null;
-    f.freeAt = this.time + BALL_REST_SECONDS;
+  private dropBall(f: BallField, b: Ball) {
+    f.balls.splice(f.balls.indexOf(b), 1);
     const n = b.streak;
     const others = Object.keys(b.earned).map(Number).filter((id) => id !== b.lastTouch);
     this.log(

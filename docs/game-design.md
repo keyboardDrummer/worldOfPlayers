@@ -242,7 +242,12 @@ A ball has to be kept in the air. When it comes down on a player it bounces off 
 faces, too far for them to catch it again, so nobody can score alone. Every catch pays the passer and the
 catcher the same Prestige. Catches in a row multiply the pay, capped at ×3 (decided) so long rallies by good
 players do not get too powerful. Anyone but the last toucher may catch, so passers-by can join a rally, and
-predators can break one up. Main skills: Running, Sight (judging where it lands). Prototyped next to Flower hunt.
+predators can break one up. You touch a ball only by jumping into it, one ball per jump (decided), so a jump
+also wins a ball from someone next to you. The post holds a reserve of balls and hands them out one at a time
+with a short delay, so a crowd plays with several balls at once while two players struggle with more than one
+or two (decided). A dropped ball is gone; when the reserve is used up, the post moves elsewhere (decided). Bots
+never wait for a human to play, and with more than two they compete for balls. Main skills: Running, Sight
+(judging where it lands). Prototyped next to Flower hunt.
 
 ### Open questions
 
