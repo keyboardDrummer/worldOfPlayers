@@ -100,6 +100,8 @@ const LONELY_SECONDS = 8;
 export const KEEPUP_JUDGE_ERROR = 1.6;
 /** The share of a bot's misjudgement left when the ball is about to come down. */
 export const KEEPUP_REREAD = 0.6;
+/** How much earlier than the last possible moment a bot with sharp reflexes jumps (seconds, on top of a little chance). */
+export const KEEPUP_JUMP_MARGIN = 0.06;
 
 type Mode = 'claim' | 'hunt' | 'totem' | 'devil' | 'angel' | 'ghost' | 'range' | 'shoot' | 'ball';
 
@@ -518,10 +520,11 @@ export class BotBrain {
   }
 
   /**
-   * Jump into the ball: once a jump from here would meet it, go after a short reaction time
-   * (longer for slow reflexes and careless bots). Too slow, and the ball is past.
+   * Jump into the ball, a little late: bots wait for about the last moment a jump from here
+   * still meets it, so they touch it low. A human who jumps in time meets it higher up and
+   * steals the catch. The margin is a little random, and slow reflexes leave less of it.
    */
-  private jumpPlan: { key: string; lag: number; since: number } | null = null;
+  private jumpPlan: { key: string; margin: number } | null = null;
   private timeJump(input: PlayerInput, b: Ball) {
     const sim = this.sim;
     const p = this.player;
@@ -531,25 +534,22 @@ export class BotBrain {
     let plan = this.jumpPlan;
     if (plan?.key !== key) {
       const reflex = this.personality.reflex ?? 0.7;
-      const lag = this.rng.range(0, 0.12) + (1 - reflex) * 0.3 + (this.personality.careless ? 0.1 : 0);
-      plan = this.jumpPlan = { key, lag, since: -1 };
+      const margin = this.rng.range(0.02, 0.08) + reflex * KEEPUP_JUMP_MARGIN;
+      plan = this.jumpPlan = { key, margin };
     }
-    if (!this.wouldMeet(b)) {
-      plan.since = -1;
-      return;
-    }
-    if (plan.since < 0) plan.since = sim.time;
-    if (sim.time - plan.since >= plan.lag) input.jump = true;
+    // Go once waiting any longer than the margin would be too late.
+    if (this.wouldMeet(b, 0) && !this.wouldMeet(b, plan.margin)) input.jump = true;
   }
 
-  /** Whether a jump started now, from where this bot stands, would touch the ball. */
-  private wouldMeet(b: Ball): boolean {
+  /** Whether a jump started this many seconds from now, from where this bot stands, would touch the ball. */
+  private wouldMeet(b: Ball, delay: number): boolean {
     const p = this.player;
     const ground = this.sim.world.groundAt(p.pos);
     const r = PLAYER_RADIUS + BALL_TOUCH_RADIUS - 0.1;
     const air = (2 * JUMP_SPEED) / JUMP_GRAVITY;
-    for (let t = 1 / 60; t < air; t += 1 / 60) {
-      const jy = JUMP_SPEED * t - 0.5 * JUMP_GRAVITY * t * t;
+    for (let j = 1 / 60; j < air; j += 1 / 60) {
+      const t = delay + j;
+      const jy = JUMP_SPEED * j - 0.5 * JUMP_GRAVITY * j * j;
       if (jy < JUMP_MIN_HEIGHT || b.vy - BALL_GRAVITY * t >= 0) continue;
       const above = b.y + b.vy * t - 0.5 * BALL_GRAVITY * t * t - ground - jy;
       if (above < 0.2 || above > BALL_REACH) continue;

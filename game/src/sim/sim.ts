@@ -48,7 +48,7 @@ export const PRESTIGE_PER_FLOWER = 10;
 export const ABANDON_SECONDS = 15;
 export const ARENA_REST_SECONDS = 3;
 /** How many flower hunt spots exist at once. Each moves after its hunt ends. */
-export const HUNT_SPOTS = 12;
+export const HUNT_SPOTS = 6;
 
 // ---- totems, quests and combat ------------------------------------------------
 export const TOTEM_RANGE = 2.5;
@@ -122,7 +122,7 @@ export const BASH_RANGE = 0.6;
 
 // ---- pigeon shoots --------------------------------------------------------------
 /** How many pigeon shoot spots exist at once. Each moves after its shoot ends. */
-export const SHOOT_SPOTS = 3;
+export const SHOOT_SPOTS = 6;
 export const SHOOT_DURATION = 75;
 export const PIGEONS_PER_SHOOT = 18;
 /** A pigeon sitting in a tree is the easy shot; one in flight pays far more. */
@@ -159,7 +159,7 @@ export const CATAPULT_LEASH = 6;
  * always takes someone else to catch it. A post holds a reserve of balls and hands them
  * out one at a time; a crowd can keep several up at once. An empty post moves elsewhere.
  */
-export const BALL_FIELDS = 3;
+export const BALL_FIELDS = 6;
 /** Radius of the open ground around a keep-up post. */
 export const BALL_FIELD_RADIUS = 13;
 /** How far a touched ball flies before it comes down to catching height. */

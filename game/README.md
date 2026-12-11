@@ -63,7 +63,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| One game per arena | There are twelve hunt spots on the map, each with its own game. A flower totem (a stone pedestal with a basket of flowers on top), a ring on the ground and a light beam show where they are. The beam, the ring and a band around the pedestal are green when free, pink while a hunt runs |
+| One game per arena | There are six hunt spots on the map, each with its own game. A flower totem (a stone pedestal with a basket of flowers on top), a ring on the ground and a light beam show where they are. The beam, the ring and a band around the pedestal are green when free, pink while a hunt runs |
 | Arenas in the world | Hunt areas are picked from the landscape: dry, not too steep, with bushes. There is no fence, and the flower totem is in the middle. After its hunt a spot moves 55 to 120 m away, keeping its distance from the other spots |
 | No edge of the world | The map wraps around: walk off the east edge and you come back in from the west, and the same for north and south. Hills, streams and groves continue seamlessly across, and distances, fights, arrows, bot paths and both maps all take the short way around |
 | Claiming an arena | Press E at the flower totem. It is free for all: there are no teams |
@@ -79,7 +79,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 | Rule | In the prototype |
 | --- | --- |
-| Arenas | There are three shoot spots on the map, each with a pigeon totem in the middle (a big pigeon on a perch, with a catapult leaning against it) and a blue light beam, orange while a shoot runs. They are much larger than flower hunt areas (34 to 42 m across the middle, against 20 to 26), because you shoot from a distance, and are picked where there are enough trees. After its shoot a spot moves to another patch of trees. Shoot areas may overlap the edge of a flower hunt area, but their markers stay apart |
+| Arenas | There are six shoot spots on the map, each with a pigeon totem in the middle (a big pigeon on a perch, with a catapult leaning against it) and a blue light beam, orange while a shoot runs. They are much larger than flower hunt areas (34 to 42 m across the middle, against 20 to 26), because you shoot from a distance, and are picked where there are enough trees. After its shoot a spot moves to another patch of trees. Shoot areas may overlap the edge of a flower hunt area, but their markers stay apart |
 | Starting and joining | Press E at the pigeon totem to start a 75 s shoot. Anyone without gear presses E there to borrow a catapult for a running shoot. The catapult goes back when you walk out of the area or the shoot ends |
 | Pigeons | 18 pigeons sit on top of the tree crowns, up to two per tree. Sprinting within 10 m, walking within 3.5 m, a stone or arrow passing close, or a hit on a neighbour makes them fly up: usually to another tree in the area, but 30% leave for good |
 | Catapult | Quick to draw (0.45 s, a shot a second). The stone flies in an arc and is at the height you aim for when it gets there. Stones are harmless to players: the sport stays a sport, and the bow stays a devil's weapon. A devil's bow can shoot pigeons too |
@@ -90,7 +90,7 @@ Players on very strict networks may need a TURN server, which this prototype doe
 
 ## Keep-up
 
-A second sport game, next to the flower hunts. Three keep-up fields stand on open grass, each marked by a post
+A second sport game, next to the flower hunts. Six keep-up fields stand on open grass (as many as hunt and shoot spots), each marked by a post
 with a beach ball on top: violet when free, magenta while balls are in the air.
 
 | Rule | In the prototype |
@@ -108,8 +108,8 @@ with a beach ball on top: violet when free, magenta while balls are in the air.
 
 Bots play it too. The balls in the air are shared out among the bots on the field: the one coming down first
 goes to the nearest bot, the next to the nearest of the others, and so on. A bot runs to where its ball comes
-down, turns toward whoever stands about a pass away, and jumps once a jump would meet the ball, after a short
-reaction time (longer with slow reflexes). With more than two bots they compete: a bot without a ball races
+down, turns toward whoever stands about a pass away, and jumps a little late: at about the last moment a jump still
+meets the ball, so it touches the ball low. A human who jumps in time meets it higher up and steals the catch. With more than two bots they compete: a bot without a ball races
 another for one half the time, and otherwise plays for the return, a pass away from where a ball will be
 caught. They get another ball from the post while there are fewer than one per two players. Bots never wait for
 a human: a human who gets to the ball or the post first simply plays it. Bots misjudge where a ball lands by up

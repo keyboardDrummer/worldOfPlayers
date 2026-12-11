@@ -26,7 +26,8 @@ function run(sim: Sim, seconds: number, each?: () => void) {
 }
 
 function setup() {
-  const sim = new Sim(world, 3);
+  // A fixed layout of the spots (as with 12 hunts and 3 shoots), so the shots below have a clear line.
+  const sim = new Sim(world, 3, { huntSpots: 12, shootSpots: 3 });
   const r = sim.ranges[0];
   const a = sim.addPlayer({ name: 'A', color: 0, skills: build, pos: v(r.arena.center.x + 1, r.arena.center.z) });
   const b = sim.addPlayer({ name: 'B', color: 0, skills: build, pos: v(r.arena.center.x - 1.2, r.arena.center.z + 0.5) });
