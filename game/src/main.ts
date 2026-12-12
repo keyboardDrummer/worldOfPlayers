@@ -5,7 +5,9 @@ import { Hud } from './hud';
 import { ShopPanel } from './shop';
 import { loadWardrobe, saveWardrobe } from './wardrobe';
 import { HumanInput } from './input';
-import { Guest, Host, joinCode } from './net';
+import { Guest, Host, InputPump, MAX_GUESTS, clientId, joinCode, privatePeerId, publicSize } from './net';
+import { frameTick, localStats } from './quality';
+import { PublicSession } from './session';
 import { WorldView, escapeHtml } from './render/view';
 import { AIDirector } from './sim/ai';
 import { AI_PLAYERS, populate, worldOptionsFor } from './sim/roster';
@@ -57,16 +59,38 @@ $('skills').addEventListener('click', (e) => {
 });
 renderSkills();
 
+// Public (everyone together) or private (alone, or with invited friends).
+let mode: 'public' | 'private' = 'public';
+try {
+  if (localStorage.getItem('wop-mode') === 'private') mode = 'private';
+} catch {
+  // No storage: public by default.
+}
+
 const renderRoster = () => {
   const n = Number($<HTMLSelectElement>('bots').value);
-  $('roster-help').innerHTML = !n
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name=mode]')) r.checked = r.value === mode;
+  $('bots-row').style.display = mode === 'public' || code ? 'none' : '';
+  if (code) return;
+  $('start').textContent = mode === 'public' ? 'Join the public game' : 'Play';
+  $('roster-help').innerHTML = mode === 'public'
+    ? `Play with everyone who picks <b>Public game</b>: up to ${publicSize()} players, with AI players in the places nobody takes. When it is full you go to the next public game.`
+    : !n
     ? 'Just you in the landscape.'
     : n <= AI_PLAYERS.length
       ? 'Everyone plays for themselves. ' + AI_PLAYERS.slice(0, n).map((r) => `<b>${r.name}</b>: ${r.blurb}`).join('; ') + '.'
       : `Everyone plays for themselves: ${n} AI builders, fighters and guardians. Big crowds get more hunt spots and totems.`;
 };
 $('bots').addEventListener('change', renderRoster);
-renderRoster();
+$('mode-row').addEventListener('change', (e) => {
+  mode = (e.target as HTMLInputElement).value === 'private' ? 'private' : 'public';
+  try {
+    localStorage.setItem('wop-mode', mode);
+  } catch {
+    // Not remembered, fine.
+  }
+  renderRoster();
+});
 
 const music = new Music();
 const volume = $<HTMLInputElement>('volume');
@@ -77,28 +101,41 @@ volume.addEventListener('input', () => music.setVolume(Number(volume.value) / 10
 const code = joinCode();
 if (code) {
   $('menu-title').textContent = "Join a friend's flower hunt";
-  $('bots-row').style.display = 'none';
+  $('mode-row').style.display = 'none';
   $('roster-help').textContent = 'The host runs the game and its AI players. Pick a name and your skills, then join.';
   $('start').textContent = 'Join game';
   $<HTMLInputElement>('name').value = '';
   $<HTMLInputElement>('name').placeholder = 'Your name';
 }
+renderRoster();
 
 $('start').addEventListener('click', async () => {
   const name = ($<HTMLInputElement>('name').value.trim() || (code ? 'Guest' : 'Remy')).slice(0, 16);
   music.start(); // inside the click, so browsers allow audio
-  if (!code) {
+  const btn = $<HTMLButtonElement>('start');
+  if (!code && mode === 'private') {
     startLocal({ humanName: name, humanSkills: { ...build }, bots: Number($<HTMLSelectElement>('bots').value), wardrobe: loadWardrobe() });
     return;
   }
-  const btn = $<HTMLButtonElement>('start');
+  const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Connecting…';
   $('menu-error').textContent = '';
+  if (!code) {
+    try {
+      const session = await PublicSession.join({ name, skills: { ...build }, wardrobe: loadWardrobe() }, (text) => (btn.textContent = text));
+      startPublic(session);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = label;
+      $('menu-error').textContent = `${(err as Error).message} You can still play a private game.`;
+    }
+    return;
+  }
   const guest = new Guest();
   try {
-    const { worldSeed, id } = await guest.join(code, name, { ...build }, loadWardrobe());
-    startGuest(guest, worldSeed, id);
+    const w = await guest.join(privatePeerId(code), { name, skills: { ...build }, wardrobe: loadWardrobe(), client: clientId() });
+    startGuest(guest, w.worldSeed, w.id);
   } catch (err) {
     guest.leave();
     btn.disabled = false;
@@ -114,7 +151,13 @@ function startLocal(opts: Parameters<typeof populate>[2]) {
   const sim = new Sim(new World((Math.random() * 1e9) | 0), (Math.random() * 1e9) | 0, worldOptionsFor(opts.bots));
   const ai = new AIDirector(sim, (Math.random() * 1e9) | 0);
   const me = populate(sim, ai, opts);
-  const host = new Host(sim, () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6));
+  const host = new Host(sim, {
+    clientId: clientId(),
+    selfId: me.id,
+    maxHumans: MAX_GUESTS + 1,
+    spawnNear: () => sim.world.findLand(new Rng((Math.random() * 1e9) | 0), me.pos, 2, 6),
+  });
+  window.addEventListener('pagehide', () => host.stop());
   setupInvite(host);
   run(sim, me, (input, step) => {
     me.input = withAim(sim, me, input.view, input.read(step));
@@ -126,7 +169,8 @@ function startLocal(opts: Parameters<typeof populate>[2]) {
 /** A guest draws the host's game and sends its input. */
 function startGuest(guest: Guest, worldSeed: number, id: number) {
   const sim = new Sim(new World(worldSeed));
-  guest.sim = sim;
+  guest.attach(sim);
+  window.addEventListener('pagehide', () => guest.leave());
   // Wait for the first snapshot so our own player exists.
   const wait = () => {
     const me = sim.player(id);
@@ -135,28 +179,35 @@ function startGuest(guest: Guest, worldSeed: number, id: number) {
       return;
     }
     $('invite').style.display = 'none';
-    guest.onLost = (why) => {
+    guest.onLost = (lost) => {
+      const why = lost.why === 'silent' ? 'The host stopped answering.' : 'The host left the game.';
       $('result').innerHTML = `<h2>Disconnected</h2><p>${escapeHtml(why)}</p><p class="hint">Reload the page to play on your own.</p>`;
       $('result').style.display = 'block';
     };
-    let sendTimer = 0;
-    let pending: PlayerInput | null = null;
+    const pump = new InputPump((i) => guest.sendInput(i));
     run(sim, me, (input, step) => {
-      const i = withAim(sim, me, input.view, input.read(step));
-      // Keep one-shot actions until they are sent.
-      pending = pending
-        ? { ...i, sense: pending.sense || i.sense, use: pending.use || i.use, buy: i.buy ?? pending.buy, wear: i.wear ?? pending.wear }
-        : i;
-      sendTimer -= step;
-      if (sendTimer <= 0) {
-        guest.sendInput(pending);
-        pending = null;
-        sendTimer = 1 / 30;
-      }
+      pump.push(withAim(sim, me, input.view, input.read(step)), step);
       guest.smooth(sim, step);
     }, { guest });
   };
   wait();
+}
+
+/** A public game: this browser hosts it or is a guest, and that can change while playing. */
+function startPublic(session: PublicSession) {
+  const { sim, me } = session;
+  window.addEventListener('pagehide', () => session.leave());
+  $('invite-btn').style.display = 'none';
+  $('invite').style.display = 'block';
+  const render = () => ($('invite-status').textContent = session.status());
+  session.onChange = render;
+  setInterval(render, 1000);
+  render();
+  session.onFailed = (why) => {
+    $('result').innerHTML = `<h2>Disconnected</h2><p>${escapeHtml(why)}</p><p class="hint">Reload the page to join a public game again.</p>`;
+    $('result').style.display = 'block';
+  };
+  run(sim, me, (input, step) => session.tick(withAim(sim, me, input.view, input.read(step)), step), { session });
 }
 
 function setupInvite(host: Host) {
@@ -219,7 +270,7 @@ function run(
     if (e.target instanceof HTMLInputElement) return;
     if (e.code === 'KeyH') $('help').classList.toggle('open');
     // Pausing a shared game would freeze everyone, so only single player can pause.
-    if (e.code === 'KeyP' && !debug.guest && !(debug.host as Host | undefined)?.guestCount) paused = !paused;
+    if (e.code === 'KeyP' && !debug.guest && !debug.session && !(debug.host as Host | undefined)?.guestCount) paused = !paused;
     if (e.code === 'KeyM') music.setMuted(!music.muted);
   });
 
@@ -270,7 +321,7 @@ function run(
   };
 
   // Exposed for debugging in the browser console.
-  (window as unknown as { game: unknown }).game = { sim, me, view, music, ...debug };
+  (window as unknown as { game: unknown }).game = { sim, me, view, music, stats: localStats, ...debug };
 
   const STEP = 1 / 60;
   let acc = 0;
@@ -278,6 +329,7 @@ function run(
   const frame = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    frameTick(dt);
     if (!paused) {
       acc += dt;
       while (acc >= STEP) {

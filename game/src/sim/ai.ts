@@ -970,6 +970,12 @@ export class AIDirector {
     for (const b of this.brains) b.update(dt);
   }
 
+  /** Stop playing a bot (its player is about to leave the game). */
+  remove(playerId: number) {
+    const i = this.brains.findIndex((b) => b.player.id === playerId);
+    if (i >= 0) this.brains.splice(i, 1);
+  }
+
   brainFor(playerId: number): BotBrain | undefined {
     return this.brains.find((b) => b.player.id === playerId);
   }

@@ -450,6 +450,17 @@ export interface NewPlayer {
   wardrobe?: Wardrobe;
 }
 
+export interface SimCounters {
+  eventSeq: number;
+  nextPlayerId: number;
+  nextFlowerId: number;
+  nextGameId: number;
+  nextArenaId: number;
+  nextTotemId: number;
+  nextArrowId: number;
+  nextPigeonId: number;
+}
+
 export class Sim {
   time = 0;
   readonly players: Player[] = [];
@@ -576,15 +587,47 @@ export class Sim {
   }
 
   /** A player leaves (for example a multiplayer guest disconnects). */
-  removePlayer(id: number) {
+  removePlayer(id: number, announce = true) {
     const p = this.player(id);
     if (!p) return;
     this.players.splice(this.players.indexOf(p), 1);
-    this.log('leave', `${p.name} left`, 'info', []);
+    if (announce) this.log('leave', `${p.name} left`, 'info', []);
   }
 
   player(id: number): Player | undefined {
     return this.players.find((p) => p.id === id);
+  }
+
+  /** The id counters and event number: what another browser needs, besides the game state, to take over as host. */
+  counters(): SimCounters {
+    return {
+      eventSeq: this.eventSeq,
+      nextPlayerId: this.nextPlayerId,
+      nextFlowerId: this.nextFlowerId,
+      nextGameId: this.nextGameId,
+      nextArenaId: this.nextArenaId,
+      nextTotemId: this.nextTotemId,
+      nextArrowId: this.nextArrowId,
+      nextPigeonId: this.nextPigeonId,
+    };
+  }
+
+  /**
+   * Continue as the host of a game this sim mirrored: take the old host's counters, and make sure no
+   * new id or event number can clash with what is already in the game (the counters may be a moment old).
+   */
+  resumeAsHost(c: Partial<SimCounters> | undefined) {
+    const above = (ids: number[]) => ids.reduce((m, x) => Math.max(m, x + 1), 1);
+    const games = [...this.hunts.map((h) => h.game?.id ?? 0), ...this.ranges.map((r) => r.game?.id ?? 0), ...this.results.map((r) => r.gameId)];
+    const arenas = [...this.hunts.map((h) => h.arena.id), ...this.ranges.map((r) => r.arena.id)];
+    this.eventSeq = Math.max(this.eventSeq, c?.eventSeq ?? 0, ...this.events.map((e) => e.seq));
+    this.nextPlayerId = Math.max(this.nextPlayerId, c?.nextPlayerId ?? 0, above(this.players.map((p) => p.id)));
+    this.nextFlowerId = Math.max(this.nextFlowerId, c?.nextFlowerId ?? 0, above(this.flowers.map((f) => f.id)));
+    this.nextGameId = Math.max(this.nextGameId, c?.nextGameId ?? 0, above(games));
+    this.nextArenaId = Math.max(this.nextArenaId, c?.nextArenaId ?? 0, above(arenas));
+    this.nextTotemId = Math.max(this.nextTotemId, c?.nextTotemId ?? 0, above(this.totems.map((t) => t.id)));
+    this.nextArrowId = Math.max(this.nextArrowId, c?.nextArrowId ?? 0, above(this.arrows.map((a) => a.id)));
+    this.nextPigeonId = Math.max(this.nextPigeonId, c?.nextPigeonId ?? 0, above(this.pigeons.map((p) => p.id)));
   }
 
   flower(id: number): Flower | undefined {
