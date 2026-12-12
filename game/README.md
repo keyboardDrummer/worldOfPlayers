@@ -26,23 +26,60 @@ repository settings with **GitHub Actions** as the source).
 
 ## Multiplayer
 
-Multiplayer is hosted in a browser, so there is no game server to run.
+Multiplayer is hosted in a browser, so there is no game server to run. The start screen offers two kinds of game.
+
+**Public game** (the default). Everyone who picks it plays together in public game 1, which always has 40
+players: AI players fill the places humans do not take, so each human who joins replaces an AI player, and
+each human who leaves is replaced by one. When 40 humans play, newcomers go to public game 2, and so on.
+Players only meet players on the same build of the game: after an update, whoever loads the page plays the
+new version with the others who did, while games on the old version play on until their players leave. (Pull
+request previews are separate builds too.)
+
+**Private game**: alone, or with friends.
 
 1. Start a game and click **Invite friends** (bottom right). Copy the link.
 2. Friends open the link, pick a name and skills, and click **Join game**.
 
 The host's browser runs the game, including the AI players. Guests connect to the host peer to peer over
-WebRTC ([PeerJS](https://peerjs.com/)), send their input 30 times a second, and receive the game state 20 times a
-second. The landscape is not sent: every browser generates it from the same seed. If the host closes the tab,
-the game ends for everyone. Up to 12 players fit in one game.
+WebRTC ([PeerJS](https://peerjs.com/)), send their input 30 times a second, and receive the game state: all of
+it when they join, then only what changed, 20 times a second (10 with more than 30 players, fewer when the
+host's upload cannot keep up). The landscape is not sent: every browser generates it from the same seed. Up
+to 12 players fit in a private game; if its host closes the tab, the game ends.
+
+### Who hosts a public game
+
+A public game is a well-known PeerJS id per build and game number; whoever holds the id hosts the game. The
+first player to find it free takes it. Every guest reports its frame rate, whether its tab is visible, its
+cores, device and connection type, and the host measures its round trip; from that the host ranks who would
+host best next, and every guest knows that order. Then:
+
+- The host hands over to the best guest when that guest has been clearly better (1.5 times the score) for
+  about 15 seconds, at most once every 90 seconds; when the host's tab goes into the background (a hidden tab
+  stops running the game, which would freeze it for everyone); and when the host closes the page.
+- If the host disappears without handing over, the guest first in line takes over from its copy of the game,
+  which holds everything needed to carry on (ids, AI personalities, who is who); the next in line waits a few
+  seconds longer, in case the first is gone too. The others reconnect to the same id and keep their players,
+  Prestige included.
+- A guest that drops out keeps its place for 20 seconds, to come back.
+
+Handing over pauses the game for about a second; taking over after a crash takes about 5 seconds (longer if
+the signaling server has not yet noticed that the old host is gone).
+
+The host sends every guest the changes: about 4 kB, 10 times a second, with 40 players. With many human guests
+that needs a good upload (about 1.7 MB/s for 39 guests), which is why the host is chosen and replaced by how well
+it keeps up.
+
+### Signaling server
 
 A signaling server introduces the browsers to each other; after that, traffic goes directly between them. By
 default the free public PeerJS server is used. To use your own, run
 [peerjs-server](https://github.com/peers/peerjs-server) (`npx peerjs --port 9000`) and either build with
 `VITE_PEER_HOST`, `VITE_PEER_PORT`, `VITE_PEER_PATH`, `VITE_PEER_SECURE` and `VITE_PEER_KEY`, or add
-`?peerHost=…&peerPort=…&peerPath=…&peerSecure=…` to the page URL. Invite links keep these settings.
+`?peerHost=…&peerPort=…&peerPath=…&peerSecure=…` to the page URL. Invite links keep these settings. For trying
+out public games with few browsers, add `?publicSize=3` (2 to 100 players): such games are separate from the
+normal ones.
 
-Players on very strict networks may need a TURN server, which this prototype does not configure.
+PeerJS relays connections through its public TURN servers when two browsers cannot reach each other directly.
 
 ### Controls
 

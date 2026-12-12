@@ -13,20 +13,31 @@ import {
   ShootSpot,
   Shop,
   Sim,
+  SimCounters,
   SimEvent,
   Totem,
   emptyInput,
 } from './sim/sim';
+import { AIDirector, Personality } from './sim/ai';
+import { Rng } from './sim/math';
+import { PUBLIC_PLAYERS, balanceBots } from './sim/roster';
 import { Skills, isValidBuild } from './sim/skills';
 import { Wardrobe, sanitizeWardrobe } from './sim/cosmetics';
+import { Frame, Reassembler, frameBytes, frames } from './wire';
+import { Delta, WireState, diff, patch, toWire } from './sync';
+import { Candidate, HostStats, SWITCH_COOLDOWN, SWITCH_FACTOR, hostScore, localStats, succession } from './quality';
 
 /**
  * Multiplayer, hosted in a browser.
  *
  * The host's browser runs the real game (rules and AI players). Guests connect to
- * it peer to peer over WebRTC, send their keyboard input, and get snapshots of
- * the game back to draw. The world itself is not sent: it is generated from the
- * same seed on every machine.
+ * it peer to peer over WebRTC, send their keyboard input, and get the game state
+ * back to draw: all of it once, then what changed, 10 to 20 times a second. The
+ * world itself is not sent: it is generated from the same seed on every machine.
+ *
+ * In a public game the host is whoever can host best, and can change during the
+ * game: the state every guest receives is enough to carry on hosting it (see
+ * session.ts).
  *
  * PeerJS is used for WebRTC. Its signaling server only introduces the peers; it
  * defaults to the free public PeerJS server and can be replaced with a self-hosted
@@ -34,22 +45,104 @@ import { Wardrobe, sanitizeWardrobe } from './sim/cosmetics';
  * or VITE_PEER_* build variables.
  */
 
-/** Most friends who can join one game (AI players do not count). */
+/** This build of the game. Only browsers on the same build play together. */
+export const BUILD_ID: string = import.meta.env.VITE_BUILD_ID ?? 'dev';
+/** Most friends who can join a private game (AI players do not count). */
 export const MAX_GUESTS = 11;
 const SNAPSHOT_HZ = 20;
 const ID_PREFIX = 'wop-flowerhunt-';
 const GUEST_COLORS = [0xf06292, 0x4dd0e1, 0xaed581, 0xba68c8, 0xff8a65, 0x90a4ae, 0xdce775, 0x7986cb];
+/** A guest that drops out of a public game keeps its place this long, to come back (also after a host switch). */
+const REJOIN_GRACE_MS = 20000;
+/** Bytes waiting to go out to one guest: above this its connection cannot keep up. */
+const BACKLOG_SLOW = 256 * 1024;
+const BACKLOG_STOP = 1024 * 1024;
+
+export const privatePeerId = (code: string) => ID_PREFIX + code;
+/**
+ * Players in a public game: PUBLIC_PLAYERS, or ?publicSize=N in the page URL (for trying things out
+ * with few browsers; such games are separate from the normal ones).
+ */
+export function publicSize(): number {
+  const n = Number(new URLSearchParams(location.search).get('publicSize'));
+  return Number.isInteger(n) && n >= 2 && n <= 100 ? n : PUBLIC_PLAYERS;
+}
+
+/** Public game n (1, 2, ...) of this build. */
+export function publicPeerId(n: number, size = PUBLIC_PLAYERS) {
+  return `${ID_PREFIX}pub-${BUILD_ID.replace(/[^a-z0-9]/gi, '')}-${size === PUBLIC_PLAYERS ? '' : `s${size}-`}${n}`;
+}
+
+/** Identifies this browser tab in a game, also across a reload and a host switch. */
+export function clientId(): string {
+  const fresh = () => Math.random().toString(36).slice(2, 12);
+  try {
+    let id = sessionStorage.getItem('wop-client');
+    if (!id) {
+      id = fresh();
+      sessionStorage.setItem('wop-client', id);
+    }
+    return id;
+  } catch {
+    return fresh();
+  }
+}
 
 // ---- messages ------------------------------------------------------------------
 
-type GuestMessage = { t: 'hello'; name: string; skills: Skills; wardrobe?: Wardrobe } | { t: 'input'; input: PlayerInput };
+export interface Hello {
+  t: 'hello';
+  name: string;
+  skills: Skills;
+  wardrobe?: Wardrobe;
+  build?: string;
+  client?: string;
+}
+
+type GuestMessage =
+  | Hello
+  | { t: 'input'; input: PlayerInput }
+  | { t: 'pong'; at: number; stats: HostStats }
+  | { t: 'resync' }
+  | { t: 'bye' };
+
+export interface Welcome {
+  worldSeed: number;
+  id: number;
+}
+
+type HostMessage =
+  | ({ t: 'welcome' } & Welcome)
+  | { t: 'full' }
+  | { t: 'version'; build: string }
+  /** The whole state, and the number of the broadcast it is. */
+  | { t: 'f'; s: number; w: WireState }
+  /** What changed in broadcast s. */
+  | { t: 'd'; s: number; w: Delta }
+  | { t: 'ping'; at: number }
+  /** The host stops; this guest (client id) takes over. */
+  | { t: 'handoff'; to: string };
+
+/** Who is in a public game and who hosts it; part of the state every guest receives. */
+export interface SessionMeta {
+  /** Client id of the host. */
+  host: string;
+  /** Client id to player id, for every human (the host too). */
+  humans: Record<string, number>;
+  /** Client ids of the guests, best next host first. */
+  succession: string[];
+  /** Players in the game, humans and AI; 0 in a private game. */
+  crowd: number;
+  /** Client id to how badly its upload kept up while it hosted (0..1), so it is not picked again soon. */
+  record: Record<string, number>;
+}
 
 interface PlayerState extends Omit<Player, 'input' | 'stats'> {
   stats: Player['stats'];
 }
 
-interface Snapshot {
-  t: 'snap';
+export interface Snapshot {
+  t?: 'snap';
   time: number;
   hunts: HuntSpot[];
   ranges: ShootSpot[];
@@ -61,12 +154,11 @@ interface Snapshot {
   flowers: Flower[];
   events: SimEvent[];
   results: GameResult[];
+  counters?: SimCounters;
+  meta?: SessionMeta;
+  /** The AI players' personalities, by player id. */
+  bots?: Record<number, Personality>;
 }
-
-type HostMessage =
-  | { t: 'welcome'; worldSeed: number; id: number }
-  | { t: 'full' }
-  | Snapshot;
 
 // ---- signaling configuration ---------------------------------------------------
 
@@ -107,134 +199,408 @@ function randomCode() {
   return s;
 }
 
+/**
+ * Connects to the signaling server, under a given id or a random one. Rejects with the PeerJS error,
+ * whose type is 'unavailable-id' when another browser has the id (for a game id: hosts that game).
+ */
+export function openPeer(id?: string): Promise<Peer> {
+  return new Promise((resolve, reject) => {
+    const peer = id ? new Peer(id, peerOptions()) : new Peer(peerOptions());
+    const timer = setTimeout(() => {
+      peer.destroy();
+      reject(Object.assign(new Error('The signaling server did not answer.'), { type: 'timeout' }));
+    }, 12000);
+    peer.once('open', () => {
+      clearTimeout(timer);
+      resolve(peer);
+    });
+    peer.once('error', (err) => {
+      clearTimeout(timer);
+      peer.destroy();
+      reject(err);
+    });
+  });
+}
+
+function send(conn: DataConnection, fs: Frame[]) {
+  if (!conn.open) return;
+  for (const f of fs) conn.send(f);
+}
+
+/** Bytes waiting to go out on a connection. */
+function backlog(conn: DataConnection): number {
+  const c = conn as DataConnection & { bufferSize?: number };
+  return (conn.dataChannel?.bufferedAmount ?? 0) + (c.bufferSize ?? 0) * 16000;
+}
+
 // ---- host ---------------------------------------------------------------------
+
+export interface HostOptions {
+  /** This browser's client id. */
+  clientId: string;
+  /** The host's own player. */
+  selfId: number;
+  /** Most humans in the game, the host included. */
+  maxHumans: number;
+  spawnNear: () => Vec2;
+  /** Public games: this many players, AI filling the places humans do not take. Needs `ai`. */
+  crowd?: number;
+  ai?: AIDirector;
+  /** Public games: pick the best next host, and hand over to a better one or when this tab is hidden. */
+  migrate?: boolean;
+  /** Carrying on a game another host ran. */
+  resume?: SessionMeta;
+  selfStats?: () => HostStats;
+}
+
+interface Conn {
+  asm: Reassembler;
+  lastHeard: number;
+  /** Set once the guest said hello and has a player. */
+  client?: string;
+  id?: number;
+  since: number;
+  stats?: HostStats;
+  rtt: number;
+  /** Send it the whole state at the next broadcast (it fell behind, or asked). */
+  needsFull: boolean;
+}
 
 export class Host {
   readonly code = randomCode();
   private peer: Peer | null = null;
-  private guests = new Map<DataConnection, number>();
-  /** When each guest last sent anything; a closed browser tab is not always reported. */
-  private lastHeard = new Map<DataConnection, number>();
-  private timer: number | null = null;
-  onChange: () => void = () => {};
-  status = 'starting';
+  private conns = new Map<DataConnection, Conn>();
+  /** Humans who are expected back (they dropped out, or the game just changed host), with when to give up. */
+  private expected = new Map<string, { id: number; until: number }>();
+  private timers: number[] = [];
+  private prev: WireState | null = null;
+  private seq = 0;
   private ticks = 0;
+  private hiddenSince: number | null = null;
+  private betterFor = 0;
+  private readonly startedAt = performance.now();
+  private readonly rng = new Rng((Math.random() * 1e9) | 0);
+  private handingOff = false;
+  readonly meta: SessionMeta;
+  /** 0..1: how often guests' connections could not keep up lately (the host's upload is too slow). */
+  trouble = 0;
+  /** Bytes per second sent, averaged. */
+  sendRate = 0;
+  peerId = '';
+  onChange: () => void = () => {};
+  /** The host stopped, and the guest with this client id takes over. */
+  onHandoff: (to: string) => void = () => {};
+  status = 'starting';
 
   constructor(
     private readonly sim: Sim,
-    private readonly spawnNear: () => Vec2,
-  ) {}
-
-  get guestCount() {
-    return this.guests.size;
+    private readonly opts: HostOptions,
+  ) {
+    const r = opts.resume;
+    this.meta = {
+      host: opts.clientId,
+      humans: { ...(r?.humans ?? {}), [opts.clientId]: opts.selfId },
+      succession: [],
+      crowd: opts.crowd ?? 0,
+      record: { ...(r?.record ?? {}) },
+    };
+    const until = performance.now() + REJOIN_GRACE_MS;
+    for (const [client, id] of Object.entries(this.meta.humans)) {
+      if (client === opts.clientId) continue;
+      if (sim.player(id)) this.expected.set(client, { id, until });
+      else delete this.meta.humans[client];
+    }
   }
 
-  start(): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const peer = new Peer(ID_PREFIX + this.code, peerOptions());
-      this.peer = peer;
-      peer.on('open', () => {
-        this.status = 'open';
-        this.onChange();
-        resolve(inviteLink(this.code));
-      });
-      peer.on('error', (err) => {
-        this.status = `error: ${err.type ?? err.message}`;
-        this.onChange();
-        reject(err);
-      });
-      peer.on('connection', (conn) => this.accept(conn));
-      this.timer = window.setInterval(() => this.broadcast(), 1000 / SNAPSHOT_HZ);
+  get guestCount() {
+    let n = 0;
+    for (const c of this.conns.values()) if (c.client) n++;
+    return n;
+  }
+
+  /** Humans in the game, the host included, and those expected back. */
+  get humanCount() {
+    return Object.keys(this.meta.humans).length;
+  }
+
+  /** Starts hosting under a game id (default: a new private game). Resolves with the invite link. */
+  async start(peerId = privatePeerId(this.code), peer?: Peer): Promise<string> {
+    this.peerId = peerId;
+    try {
+      this.peer = peer ?? (await openPeer(peerId));
+    } catch (err) {
+      const e = err as { type?: string; message?: string };
+      this.status = `error: ${e.type ?? e.message}`;
+      this.onChange();
+      throw err;
+    }
+    const p = this.peer;
+    this.status = 'open';
+    p.on('connection', (conn) => this.accept(conn));
+    // Stay findable when the signaling server drops the connection (it does, now and then).
+    p.on('disconnected', () => {
+      if (!p.destroyed && !this.handingOff) setTimeout(() => !p.destroyed && p.reconnect(), 1000);
     });
+    p.on('error', (err) => console.warn('host:', err.type, err.message));
+    this.timers.push(window.setInterval(() => this.broadcast(), 1000 / SNAPSHOT_HZ));
+    this.timers.push(window.setInterval(() => this.checkIn(), 2000));
+    if (this.opts.crowd && this.opts.ai) balanceBots(this.sim, this.opts.ai, this.opts.crowd, this.rng);
+    this.onChange();
+    return inviteLink(this.code);
   }
 
   stop() {
-    if (this.timer !== null) clearInterval(this.timer);
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
     this.peer?.destroy();
   }
 
-  private accept(conn: DataConnection) {
-    conn.on('data', (raw) => {
-      this.lastHeard.set(conn, performance.now());
-      this.receive(conn, raw as GuestMessage);
-    });
-    const leave = () => {
-      const id = this.guests.get(conn);
-      this.guests.delete(conn);
-      this.lastHeard.delete(conn);
-      if (id !== undefined) this.sim.removePlayer(id);
-      this.onChange();
-    };
-    conn.on('close', leave);
-    conn.on('error', leave);
+  /** The page is closing: let the best guest take over straight away. */
+  leaving() {
+    if (this.opts.migrate && this.meta.succession[0]) {
+      this.handingOff = true;
+      this.broadcast(true);
+      const fs = frames({ t: 'handoff', to: this.meta.succession[0] } satisfies HostMessage);
+      for (const [conn, c] of this.conns) if (c.client) send(conn, fs);
+    }
+    this.stop();
   }
 
-  private receive(conn: DataConnection, msg: GuestMessage) {
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.t === 'hello' && !this.guests.has(conn)) {
-      if (this.guests.size >= MAX_GUESTS) {
-        conn.send({ t: 'full' } satisfies HostMessage);
+  private accept(conn: DataConnection) {
+    // Handing over: newcomers should wait for the new host (this browser may even be connecting to itself).
+    if (this.handingOff) {
+      conn.on('open', () => conn.close());
+      return;
+    }
+    const c: Conn = { asm: new Reassembler(), lastHeard: performance.now(), since: performance.now(), rtt: 150, needsFull: false };
+    this.conns.set(conn, c);
+    conn.on('data', (raw) => {
+      c.lastHeard = performance.now();
+      const msg = c.asm.push(raw) as GuestMessage | undefined;
+      if (msg && typeof msg === 'object') this.receive(conn, c, msg);
+    });
+    const gone = () => this.drop(conn, false);
+    conn.on('close', gone);
+    conn.on('error', gone);
+  }
+
+  /** A connection ended. Its player waits a while in a public game (the guest may come back), unless it said bye. */
+  private drop(conn: DataConnection, bye: boolean) {
+    const c = this.conns.get(conn);
+    if (!c) return;
+    this.conns.delete(conn);
+    if (conn.open) conn.close();
+    if (c.client === undefined || c.id === undefined) return;
+    // Already back on a new connection.
+    if ([...this.conns.values()].some((o) => o.client === c.client)) return;
+    if (this.opts.migrate && !bye) this.expected.set(c.client, { id: c.id, until: performance.now() + REJOIN_GRACE_MS });
+    else this.removeHuman(c.client, c.id);
+    this.onChange();
+  }
+
+  private removeHuman(client: string, id: number) {
+    this.expected.delete(client);
+    delete this.meta.humans[client];
+    this.sim.removePlayer(id);
+    if (this.opts.crowd && this.opts.ai) balanceBots(this.sim, this.opts.ai, this.opts.crowd, this.rng);
+  }
+
+  private receive(conn: DataConnection, c: Conn, msg: GuestMessage) {
+    if (msg.t === 'hello' && c.client === undefined) this.hello(conn, c, msg);
+    else if (msg.t === 'input') {
+      const p = c.id !== undefined ? this.sim.player(c.id) : undefined;
+      if (p) p.input = sanitizeInput(p.input, msg.input);
+    } else if (msg.t === 'pong') {
+      const rtt = performance.now() - Number(msg.at);
+      if (Number.isFinite(rtt) && rtt >= 0) c.rtt += (rtt - c.rtt) * 0.3;
+      if (msg.stats && typeof msg.stats === 'object') c.stats = msg.stats;
+    } else if (msg.t === 'resync') c.needsFull = true;
+    else if (msg.t === 'bye') this.drop(conn, true);
+  }
+
+  private hello(conn: DataConnection, c: Conn, msg: Hello) {
+    const reply = (m: HostMessage) => send(conn, frames(m));
+    if ((msg.build ?? 'unknown') !== BUILD_ID) {
+      reply({ t: 'version', build: BUILD_ID });
+      setTimeout(() => conn.close(), 500);
+      return;
+    }
+    const client = typeof msg.client === 'string' && msg.client ? msg.client.slice(0, 32) : `anon-${Math.random().toString(36).slice(2)}`;
+    if (client === this.opts.clientId) {
+      // This browser, connecting to itself.
+      conn.close();
+      return;
+    }
+    // The same browser on an older connection (it reconnected before we noticed it was gone).
+    for (const [other, o] of this.conns) {
+      if (other !== conn && o.client === client) {
+        o.client = undefined;
+        this.conns.delete(other);
+        other.close();
+      }
+    }
+    let p = this.meta.humans[client] !== undefined ? this.sim.player(this.meta.humans[client]) : undefined;
+    if (p) {
+      this.expected.delete(client);
+      // Back after a host switch or a dropped connection: same player, same Prestige.
+      p.input = emptyInput();
+    } else {
+      if (this.humanCount >= this.opts.maxHumans) {
+        reply({ t: 'full' });
         setTimeout(() => conn.close(), 500);
         return;
       }
       const name = String(msg.name ?? 'Guest').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Guest';
       const skills = isValidBuild(msg.skills) ? msg.skills : { sight: 4, sixthSense: 4, running: 4 };
-      const p = this.sim.addPlayer({
+      p = this.sim.addPlayer({
         name,
-        color: GUEST_COLORS[this.guests.size % GUEST_COLORS.length],
+        color: GUEST_COLORS[this.humanCount % GUEST_COLORS.length],
         skills,
         isHuman: true,
-        pos: this.spawnNear(),
+        pos: this.opts.spawnNear(),
         // The guest's coins and clothes from earlier games. Trusted, like everything a guest sends in this prototype.
         wardrobe: sanitizeWardrobe(msg.wardrobe),
       });
       this.sim.log('join', `${name} joined the game`, 'info', [p.id]);
-      this.guests.set(conn, p.id);
-      conn.send({ t: 'welcome', worldSeed: this.sim.world.seed, id: p.id } satisfies HostMessage);
-      this.onChange();
-    } else if (msg.t === 'input') {
-      const id = this.guests.get(conn);
-      const p = id !== undefined ? this.sim.player(id) : undefined;
-      if (!p) return;
-      const i = msg.input;
-      const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
-      // Sense and use are one-shot: keep them set until the game has used them.
-      p.input = {
-        move: clampLen(v(num(i?.move?.x), num(i?.move?.z)), 1),
-        sprint: !!i?.sprint,
-        interact: !!i?.interact,
-        sense: p.input.sense || !!i?.sense,
-        use: p.input.use || !!i?.use,
-        hold: !!i?.hold,
-        buy: p.input.buy ?? (typeof i?.buy === 'string' ? i.buy : undefined),
-        wear: p.input.wear ?? (typeof i?.wear === 'string' ? i.wear : undefined),
-        ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
-        ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
-        ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
-      };
+      this.meta.humans[client] = p.id;
+      if (this.opts.crowd && this.opts.ai) balanceBots(this.sim, this.opts.ai, this.opts.crowd, this.rng);
     }
+    c.client = client;
+    c.id = p.id;
+    c.since = performance.now();
+    reply({ t: 'welcome', worldSeed: this.sim.world.seed, id: p.id });
+    if (!this.prev) this.prev = this.wire();
+    reply({ t: 'f', s: this.seq, w: this.prev });
+    this.onChange();
   }
 
-  private broadcast() {
+  private wire(): WireState {
+    return wireState(this.sim, this.meta, this.opts.ai);
+  }
+
+  private broadcast(force = false) {
     const now = performance.now();
-    for (const [conn, t] of this.lastHeard) {
-      if (now - t > 6000) {
-        // Silent for too long: treat as gone.
-        conn.close();
-        const id = this.guests.get(conn);
-        this.guests.delete(conn);
-        this.lastHeard.delete(conn);
-        if (id !== undefined) this.sim.removePlayer(id);
+    for (const [conn, c] of this.conns) {
+      // Silent for too long: treat as gone (a closed tab is not always reported).
+      if (now - c.lastHeard > 8000) this.drop(conn, false);
+    }
+    for (const [client, e] of this.expected) {
+      if (now > e.until) {
+        this.removeHuman(client, e.id);
         this.onChange();
       }
     }
-    if (this.guests.size === 0) return;
-    // With big crowds, snapshots get large: send them half as often.
+    const targets = [...this.conns].filter(([, c]) => c.client !== undefined);
+    if (targets.length === 0) {
+      this.prev = null;
+      return;
+    }
+    // With big crowds, or when the upload cannot keep up, send less often.
     this.ticks++;
-    if (this.sim.players.length > 30 && this.ticks % 2 === 1) return;
-    const snap = makeSnapshot(this.sim);
-    for (const conn of this.guests.keys()) if (conn.open) conn.send(snap);
+    const every = (this.sim.players.length > 30 ? 2 : 1) * (this.trouble > 0.5 ? 2 : 1);
+    if (!force && this.ticks % every !== 0) return;
+    const cur = this.wire();
+    const fs = frames({ t: 'd', s: ++this.seq, w: diff(this.prev ?? {}, cur) } satisfies HostMessage);
+    let full: Frame[] | null = null;
+    let slow = false;
+    let bytes = 0;
+    for (const [conn, c] of targets) {
+      const b = backlog(conn);
+      if (b > BACKLOG_SLOW) slow = true;
+      if (c.needsFull) {
+        if (b > BACKLOG_SLOW) continue;
+        full ??= frames({ t: 'f', s: this.seq, w: cur } satisfies HostMessage);
+        send(conn, full);
+        bytes += frameBytes(full);
+        c.needsFull = false;
+      } else if (b > BACKLOG_STOP) {
+        // It cannot keep up: skip it, and send it everything once it has caught up.
+        c.needsFull = true;
+      } else {
+        send(conn, fs);
+        bytes += frameBytes(fs);
+      }
+    }
+    this.prev = cur;
+    this.trouble += ((slow ? 1 : 0) - this.trouble) * 0.05;
+    this.sendRate += (bytes * (SNAPSHOT_HZ / every) - this.sendRate) * 0.1;
   }
+
+  /** Every two seconds: measure the guests, and decide who would host next (and whether that should be now). */
+  private checkIn() {
+    const now = performance.now();
+    const ping = frames({ t: 'ping', at: now } satisfies HostMessage);
+    const cands = new Map<string, Candidate>();
+    const rtts: number[] = [];
+    for (const [conn, c] of this.conns) {
+      if (c.client === undefined) continue;
+      send(conn, ping);
+      rtts.push(c.rtt);
+      if (c.stats) cands.set(c.client, { ...c.stats, rtt: c.rtt, age: (now - c.since) / 1000, trouble: this.meta.record[c.client] ?? 0 });
+    }
+    if (this.trouble > (this.meta.record[this.opts.clientId] ?? 0)) this.meta.record[this.opts.clientId] = Math.round(this.trouble * 100) / 100;
+    this.meta.succession = succession(cands);
+    this.onChange();
+    if (!this.opts.migrate || this.handingOff) return;
+    const best = this.meta.succession[0];
+    if (!best) return;
+    const self = this.opts.selfStats?.() ?? localStats();
+    if (self.hidden) {
+      // A hidden tab stops animating, which freezes the game for everyone: hand over quickly.
+      this.hiddenSince ??= now;
+      if (now - this.hiddenSince >= 1500) this.handoff(best);
+      return;
+    }
+    this.hiddenSince = null;
+    rtts.sort((a, b) => a - b);
+    const mine = hostScore({ ...self, rtt: rtts[rtts.length >> 1] ?? 0, age: 1e9, trouble: this.trouble });
+    const theirs = hostScore(cands.get(best)!);
+    const cooledDown = (now - this.startedAt) / 1000 > SWITCH_COOLDOWN;
+    this.betterFor = cooledDown && theirs > mine * SWITCH_FACTOR ? this.betterFor + 1 : 0;
+    // Clearly better for a while (not a passing hiccup): switch.
+    if (this.betterFor >= 8) this.handoff(best);
+  }
+
+  /** Stops hosting; the guest with this client id takes over. */
+  handoff(to: string) {
+    if (this.handingOff) return;
+    this.handingOff = true;
+    this.broadcast(true);
+    this.meta.succession = [to, ...this.meta.succession.filter((c) => c !== to)];
+    const fs = frames({ t: 'handoff', to } satisfies HostMessage);
+    for (const [conn, c] of this.conns) if (c.client) send(conn, fs);
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    // Give the messages a moment to go out before the game id is freed for the new host.
+    setTimeout(() => this.peer?.destroy(), 300);
+    this.onHandoff(to);
+  }
+}
+
+function sanitizeInput(prev: PlayerInput, i: PlayerInput): PlayerInput {
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+  // Sense and use are one-shot: keep them set until the game has used them.
+  return {
+    move: clampLen(v(num(i?.move?.x), num(i?.move?.z)), 1),
+    sprint: !!i?.sprint,
+    interact: !!i?.interact,
+    sense: prev.sense || !!i?.sense,
+    use: prev.use || !!i?.use,
+    hold: !!i?.hold,
+    buy: prev.buy ?? (typeof i?.buy === 'string' ? i.buy : undefined),
+    wear: prev.wear ?? (typeof i?.wear === 'string' ? i.wear : undefined),
+    ...(typeof i?.aim === 'number' && Number.isFinite(i.aim) ? { aim: i.aim } : {}),
+    ...(typeof i?.aimDist === 'number' && Number.isFinite(i.aimDist) ? { aimDist: i.aimDist } : {}),
+    ...(typeof i?.aimY === 'number' && Number.isFinite(i.aimY) ? { aimY: i.aimY } : {}),
+  };
+}
+
+/** Everything a guest needs to draw the game, and to take over hosting it, as sent. */
+export function wireState(sim: Sim, meta: SessionMeta, ai?: AIDirector): WireState {
+  const bots: Record<number, Personality> = {};
+  for (const b of ai?.brains ?? []) bots[b.player.id] = b.personality;
+  const { t: _t, ...snap } = makeSnapshot(sim);
+  return toWire({ ...snap, counters: sim.counters(), meta, bots });
 }
 
 export function makeSnapshot(sim: Sim): Snapshot {
@@ -256,57 +622,168 @@ export function makeSnapshot(sim: Sim): Snapshot {
 
 // ---- guest --------------------------------------------------------------------
 
+export type JoinFailure = 'unavailable' | 'full' | 'version' | 'timeout' | 'network';
+
+export class JoinError extends Error {
+  constructor(
+    readonly kind: JoinFailure,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Why a guest lost its game: the host closed or went quiet, or handed over to someone (client id). */
+export type Lost = { why: 'closed' | 'silent' } | { why: 'handoff'; to: string };
+
 export class Guest {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
+  private attempt = 0;
+  private failAttempt: ((e: JoinError) => void) | null = null;
+  private watchdog: number | null = null;
+  private lastHeard = 0;
   /** Where the host says each player is; drawn positions glide toward it. */
   private targets = new Map<number, Vec2>();
   private lastEventSeq = 0;
   private lastResultId = 0;
+  private seq = -1;
+  /** The latest state from the host, as sent. */
+  mirror: WireState | null = null;
   sim: Sim | null = null;
   myId = -1;
-  onLost: (why: string) => void = () => {};
+  onLost: (lost: Lost) => void = () => {};
 
-  /** Connects and introduces the player. Resolves with the world seed and the player's id. */
-  join(code: string, name: string, skills: Skills, wardrobe?: Wardrobe): Promise<{ worldSeed: number; id: number }> {
-    return new Promise((resolve, reject) => {
-      const peer = new Peer(peerOptions());
-      this.peer = peer;
+  /** @param watch Treat a host that is silent for 5 seconds as gone (public games). */
+  constructor(private readonly watch = false) {}
+
+  get meta(): SessionMeta | undefined {
+    return this.mirror?.meta as SessionMeta | undefined;
+  }
+
+  get counters(): SimCounters | undefined {
+    return this.mirror?.counters as SimCounters | undefined;
+  }
+
+  get bots(): Record<number, Personality> {
+    return (this.mirror?.bots as Record<number, Personality> | undefined) ?? {};
+  }
+
+  /** Connects to a game and introduces the player. Rejects with a JoinError. */
+  async join(peerId: string, hello: Omit<Hello, 't' | 'build'>, timeoutMs = 15000): Promise<Welcome> {
+    this.disconnect();
+    const attempt = ++this.attempt;
+    if (!this.peer || this.peer.destroyed) {
+      try {
+        this.peer = await openPeer();
+      } catch (err) {
+        throw new JoinError('network', `Could not reach the signaling server (${(err as { type?: string }).type ?? (err as Error).message}).`);
+      }
+      const peer = this.peer;
+      peer.on('error', (err) => {
+        if (err.type === 'peer-unavailable') this.failAttempt?.(new JoinError('unavailable', 'That game is not running any more.'));
+        else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error')
+          this.failAttempt?.(new JoinError('network', `Connection error: ${err.type}`));
+      });
+      peer.on('disconnected', () => {
+        if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 1000);
+      });
+    }
+    const peer = this.peer;
+    return new Promise<Welcome>((resolve, reject) => {
       let settled = false;
-      const timeout = setTimeout(() => {
-        if (!settled) fail('Could not reach the game. Check the link, or ask the host to invite you again.');
-      }, 15000);
-      const fail = (why: string) => {
-        clearTimeout(timeout);
-        if (!settled) {
-          settled = true;
-          reject(new Error(why));
-        } else this.onLost(why);
+      const asm = new Reassembler();
+      const timer = setTimeout(() => fail(new JoinError('timeout', 'Could not reach the game. Check the link, or ask the host to invite you again.')), timeoutMs);
+      const fail = (e: JoinError) => {
+        if (settled || attempt !== this.attempt) return;
+        settled = true;
+        clearTimeout(timer);
+        this.failAttempt = null;
+        this.disconnect();
+        reject(e);
       };
-      peer.on('error', (err) =>
-        fail(err.type === 'peer-unavailable' ? 'That game is not running any more.' : `Connection error: ${err.type ?? err.message}`),
-      );
-      peer.on('open', () => {
-        const conn = peer.connect(ID_PREFIX + code, { reliable: true, serialization: 'json' });
-        this.conn = conn;
-        conn.on('open', () => conn.send({ t: 'hello', name, skills, wardrobe } satisfies GuestMessage));
-        conn.on('data', (raw) => {
-          const msg = raw as HostMessage;
-          if (msg.t === 'welcome') {
-            settled = true;
-            clearTimeout(timeout);
-            this.myId = msg.id;
-            resolve({ worldSeed: msg.worldSeed, id: msg.id });
-          } else if (msg.t === 'full') fail('That game is full.');
-          else if (msg.t === 'snap' && this.sim) this.apply(this.sim, msg);
-        });
-        conn.on('close', () => fail('The host left the game.'));
+      this.failAttempt = fail;
+      const conn = peer.connect(peerId, { reliable: true, serialization: 'raw' });
+      this.conn = conn;
+      conn.on('open', () => this.send({ t: 'hello', ...hello, build: BUILD_ID }));
+      conn.on('data', (raw) => {
+        if (attempt !== this.attempt) return;
+        this.lastHeard = performance.now();
+        const msg = asm.push(raw) as HostMessage | undefined;
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.t === 'welcome') {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.failAttempt = null;
+          this.myId = msg.id;
+          this.startWatchdog(attempt);
+          resolve({ worldSeed: msg.worldSeed, id: msg.id });
+        } else if (msg.t === 'full') fail(new JoinError('full', 'That game is full.'));
+        else if (msg.t === 'version')
+          fail(new JoinError('version', 'That game runs another version of Flower hunt. Reload the page (and ask the host to reload theirs) to get the latest version.'));
+        else if (settled) this.receive(msg);
+      });
+      conn.on('close', () => {
+        if (attempt !== this.attempt) return;
+        if (!settled) fail(new JoinError('unavailable', 'That game is not running any more.'));
+        else this.lose({ why: 'closed' });
       });
     });
   }
 
+  private startWatchdog(attempt: number) {
+    if (!this.watch) return;
+    if (this.watchdog !== null) clearInterval(this.watchdog);
+    this.watchdog = window.setInterval(() => {
+      if (attempt === this.attempt && performance.now() - this.lastHeard > 5000) this.lose({ why: 'silent' });
+    }, 1000);
+  }
+
+  private lose(lost: Lost) {
+    this.disconnect();
+    this.onLost(lost);
+  }
+
+  private receive(msg: HostMessage) {
+    if (msg.t === 'f') {
+      this.mirror = msg.w;
+      this.seq = msg.s;
+      this.applyMirror();
+    } else if (msg.t === 'd') {
+      if (!this.mirror) return;
+      if (msg.s !== this.seq + 1) {
+        // Missed one (should not happen on a reliable channel): ask for everything.
+        this.mirror = null;
+        this.send({ t: 'resync' });
+        return;
+      }
+      patch(this.mirror, msg.w);
+      this.seq = msg.s;
+      this.applyMirror();
+    } else if (msg.t === 'ping') this.send({ t: 'pong', at: msg.at, stats: localStats() });
+    else if (msg.t === 'handoff') this.lose({ why: 'handoff', to: msg.to });
+  }
+
+  /** Draws into this sim from now on (with what has arrived so far). */
+  attach(sim: Sim) {
+    this.sim = sim;
+    // Events and results already in the sim are not added again.
+    for (const e of sim.events) this.lastEventSeq = Math.max(this.lastEventSeq, e.seq);
+    for (const r of sim.results) this.lastResultId = Math.max(this.lastResultId, r.gameId);
+    this.applyMirror();
+  }
+
+  private applyMirror() {
+    if (this.sim && this.mirror) this.apply(this.sim, this.mirror as unknown as Snapshot);
+  }
+
+  private send(msg: GuestMessage) {
+    if (this.conn?.open) send(this.conn, frames(msg));
+  }
+
   sendInput(input: PlayerInput) {
-    if (this.conn?.open) this.conn.send({ t: 'input', input } satisfies GuestMessage);
+    this.send({ t: 'input', input });
   }
 
   /** Copies the host's game state into the local mirror. Player objects keep their identity. */
@@ -317,7 +794,8 @@ export class Guest {
     sim.pigeons.splice(0, sim.pigeons.length, ...(s.pigeons ?? []));
     sim.totems.splice(0, sim.totems.length, ...s.totems);
     sim.shops.splice(0, sim.shops.length, ...(s.shops ?? []));
-    sim.arrows.splice(0, sim.arrows.length, ...s.arrows);
+    // Copies: arrows fly on between snapshots here, which must not change the received state.
+    sim.arrows.splice(0, sim.arrows.length, ...s.arrows.map((a) => ({ ...a })));
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);
     const ids = new Set(s.players.map((p) => p.id));
     for (let i = sim.players.length - 1; i >= 0; i--) if (!ids.has(sim.players[i].id)) sim.players.splice(i, 1);
@@ -346,7 +824,7 @@ export class Guest {
     }
   }
 
-  /** Glide drawn positions toward the latest snapshot, to hide the 20 Hz updates. */
+  /** Glide drawn positions toward the latest snapshot, to hide the 10-20 Hz updates. */
   smooth(sim: Sim, dt: number) {
     // The clock runs on between snapshots, so pigeons fly smoothly (the next snapshot resets it).
     sim.time += dt;
@@ -368,8 +846,56 @@ export class Guest {
     }
   }
 
+  /** Puts everyone where the host last said they are (before taking over as host). */
+  snapToTargets(sim: Sim) {
+    for (const p of sim.players) {
+      const t = this.targets.get(p.id);
+      if (t) p.pos = { ...t };
+    }
+  }
+
+  /** Closes the connection to the game, keeping the signaling connection for joining again. */
+  disconnect() {
+    if (this.watchdog !== null) clearInterval(this.watchdog);
+    this.watchdog = null;
+    this.attempt++;
+    this.failAttempt = null;
+    const c = this.conn;
+    this.conn = null;
+    if (c?.open) c.close();
+  }
+
+  /** Leaves for good: tells the host (so it does not keep the place), and disconnects. */
   leave() {
-    this.conn?.close();
+    this.send({ t: 'bye' });
+    this.disconnect();
     this.peer?.destroy();
+    this.peer = null;
+  }
+
+  /** Releases the signaling connection (before claiming the game id as its new host). */
+  releasePeer() {
+    this.disconnect();
+    this.peer?.destroy();
+    this.peer = null;
+  }
+}
+
+/** Sends a guest's input 30 times a second, keeping one-shot actions until they are sent. */
+export class InputPump {
+  private pending: PlayerInput | null = null;
+  private timer = 0;
+
+  constructor(private readonly sendInput: (i: PlayerInput) => void) {}
+
+  push(i: PlayerInput, step: number) {
+    const p = this.pending;
+    this.pending = p ? { ...i, sense: p.sense || i.sense, use: p.use || i.use, buy: i.buy ?? p.buy, wear: i.wear ?? p.wear } : i;
+    this.timer -= step;
+    if (this.timer <= 0) {
+      this.sendInput(this.pending);
+      this.pending = null;
+      this.timer = 1 / 30;
+    }
   }
 }
