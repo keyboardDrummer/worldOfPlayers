@@ -1,8 +1,9 @@
 /**
  * Weapons, and the weapon shacks that sell them. Nobody starts with a weapon: at a
  * weapon shack a living player buys one for coins. It takes the place of what they
- * carry (you carry one thing at a time) and stays until they die. Coming back to
- * life, they have nothing again.
+ * carry (you carry one thing at a time) and stays until they die. Then it either
+ * breaks or drops to the ground, for anyone alive to pick up. Coming back to life,
+ * they have nothing again.
  */
 
 /** Everything a player can carry and fight with. */
@@ -108,6 +109,14 @@ export const weaponWithArticle = (id: Weapon) => {
 /** Weapon shacks stand on the map for good. Only the living can see and use them. */
 export const WEAPON_SHACK_COUNT = 3;
 export const WEAPON_SHACK_RANGE = 3.5;
+
+// ---- dropped weapons ---------------------------------------------------------------
+/** The chance that a weapon survives its carrier's death and drops to the ground. Otherwise it breaks. */
+export const WEAPON_SURVIVAL = 0.5;
+/** A weapon on the ground is gone after this many seconds. */
+export const DROPPED_SECONDS = 60;
+/** How close you must be to pick it up. */
+export const GRAB_RANGE = 1.8;
 
 // ---- the shield --------------------------------------------------------------------
 /**

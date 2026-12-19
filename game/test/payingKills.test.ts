@@ -13,24 +13,25 @@ describe('bots only kill for Prestige', () => {
     let kills = 0;
     let unpaid = 0;
     const why: string[] = [];
-    for (const seed of [3, 4]) {
+    // Stray kills are rare and vary a lot per game: several games, so one unlucky game does not decide it.
+    for (const seed of [3, 4, 5, 6, 7, 8]) {
       const sim = new Sim(new World(7), seed);
       const ai = new AIDirector(sim, 17);
       const human = populate(sim, ai, { humanName: 'Remy', humanSkills: build, bots: 14 });
       human.pos = v(150, 150);
       // Look at each kill just before it happens, while the killer's quest is still on.
-      const s = sim as unknown as { kill: (q: Player, by: Player | undefined, how: string) => void };
+      const s = sim as unknown as { kill: (q: Player, by: Player | undefined, how: string, weapon?: string) => void };
       const kill = s.kill.bind(sim);
-      s.kill = (q, by, how) => {
+      s.kill = (q, by, how, weapon) => {
         // (An arrow may still land after its shooter died: that was no choice made now.)
         if (by && !by.isHuman && !by.ghost) {
           kills++;
           if (!sim.killPays(by, q)) {
             unpaid++;
-            why.push(`${by.name} (${by.quest?.kind ?? 'no quest'}) killed ${q.name} (${q.quest?.kind ?? 'no quest'}) by ${how}`);
+            why.push(`${by.name} (${by.quest?.kind ?? 'no quest'}) killed ${q.name} (${q.quest?.kind ?? 'no quest'}) by ${weapon ?? how}`);
           }
         }
-        kill(q, by, how);
+        kill(q, by, how, weapon);
       };
       for (let t = 0; t < 600; t += DT) {
         ai.update(DT);

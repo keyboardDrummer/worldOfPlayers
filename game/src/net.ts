@@ -3,7 +3,7 @@ import { Vec2, clampLen, dist, v, wrap, wrapDelta } from './sim/math';
 import {
   ARROW_GRAVITY,
   ARROW_SPEED,
-  Arrow,
+  Arrow, DroppedWeapon,
   BALL_GRAVITY,
   BallField,
   Flower,
@@ -164,6 +164,7 @@ export interface Snapshot {
   totems: Totem[];
   shops: Shop[];
   shacks?: WeaponShack[];
+  dropped?: DroppedWeapon[];
   arrows: Arrow[];
   players: PlayerState[];
   flowers: Flower[];
@@ -646,6 +647,7 @@ export function makeSnapshot(sim: Sim): Snapshot {
     totems: sim.totems,
     shops: sim.shops,
     shacks: sim.shacks,
+    dropped: sim.dropped,
     arrows: sim.arrows,
     players: sim.players.map(({ input: _input, ...rest }) => rest),
     flowers: sim.flowers,
@@ -835,6 +837,7 @@ export class Guest {
     sim.totems.splice(0, sim.totems.length, ...s.totems);
     sim.shops.splice(0, sim.shops.length, ...(s.shops ?? []));
     sim.shacks.splice(0, sim.shacks.length, ...(s.shacks ?? []));
+    sim.dropped.splice(0, sim.dropped.length, ...(s.dropped ?? []));
     // Copies: arrows fly on between snapshots here, which must not change the received state.
     sim.arrows.splice(0, sim.arrows.length, ...s.arrows.map((a) => ({ ...a })));
     sim.flowers.splice(0, sim.flowers.length, ...s.flowers);

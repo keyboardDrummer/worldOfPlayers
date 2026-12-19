@@ -39,7 +39,7 @@ export class ShackPanel {
   private busyHere() {
     const sim = this.sim;
     const me = this.me;
-    return !!sim.usableTotem(me) || sim.canClaim(me) || !!sim.rangeMarker(me) || !!sim.servable(me);
+    return !!sim.usableTotem(me) || sim.canClaim(me) || !!sim.rangeMarker(me) || !!sim.servable(me) || (!this.open && !!sim.grabbable(me));
   }
 
   get isOpen() {

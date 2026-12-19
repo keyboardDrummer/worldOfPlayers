@@ -6,6 +6,7 @@ import {
   ARROW_LAUNCH_HEIGHT,
   ARROW_SPEED,
   Arrow,
+  DroppedWeapon,
   BallField,
   BALL_RESERVE,
   CATAPULT_COOLDOWN,
@@ -387,6 +388,8 @@ export class WorldView {
   private pigeonViews = new Map<number, PigeonView>();
   private shootMarkers: HuntMarker[] = [];
   private shopViews = new Map<number, ShopView>();
+  /** Weapons on the ground, by id. */
+  private dropViews = new Map<number, THREE.Object3D>();
   private shackViews = new Map<number, ShackView>();
   /** The crosshair, shown while holding a bow or a catapult. */
   private crosshair: HTMLDivElement;
@@ -1613,6 +1616,27 @@ export class WorldView {
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
     }
 
+    // Weapons on the ground.
+    for (const d of sim.dropped) {
+      let g = this.dropViews.get(d.id);
+      if (!g) this.dropViews.set(d.id, (g = this.makeDrop(d)));
+      const dp = this.near(d.pos);
+      g.position.set(dp.x, w.groundAt(d.pos), dp.z);
+      // It blinks in its last seconds.
+      g.visible = d.until - sim.time > 8 || Math.sin(time * 10) > -0.3;
+      const glint = g.userData.glint as THREE.Sprite;
+      glint.scale.setScalar(0.5 + 0.2 * Math.sin(time * 4 + d.id));
+    }
+    for (const [id, g] of this.dropViews) {
+      if (sim.dropped.some((d) => d.id === id)) continue;
+      this.scene.remove(g);
+      g.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+      (g.userData.glint as THREE.Sprite).material.dispose();
+      this.dropViews.delete(id);
+    }
+
     // Arrows in flight.
     while (this.arrowViews.length < sim.arrows.length) this.arrowViews.push(this.makeArrow());
     this.arrowViews.forEach((g, i) => {
@@ -1689,11 +1713,35 @@ export class WorldView {
     // Your own character always shows, also the part of it over the blind spot.
     for (const [id, pv] of this.players) if (id !== this.viewer.id) out.push(pv.root);
     for (const pv of this.pigeonViews.values()) out.push(pv.root);
-    out.push(...this.arrowViews);
+    out.push(...this.arrowViews, ...this.dropViews.values());
     for (const b of this.ballViews) out.push(b.ball, b.shadow);
     for (const p of this.particles) out.push(p.mesh);
     for (const r of this.rings) out.push(r.mesh);
     return out;
+  }
+
+  /** A weapon lying flat on the ground, with a glint above it so it is noticed in the grass. */
+  private makeDrop(d: DroppedWeapon): THREE.Object3D {
+    const g = new THREE.Group();
+    const lying = new THREE.Group();
+    lying.add(weaponDisplay(d.weapon));
+    // Models stand along y, broad side across x or z: tip the broad side down.
+    const size = new THREE.Box3().setFromObject(lying).getSize(new THREE.Vector3());
+    if (size.x <= size.z) lying.rotation.z = Math.PI / 2;
+    else lying.rotation.x = Math.PI / 2;
+    const turned = new THREE.Group();
+    turned.add(lying);
+    turned.rotation.y = d.id * 2.4;
+    const box = new THREE.Box3().setFromObject(turned);
+    turned.position.y = 0.04 - box.min.y;
+    const glint = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.sparkleTexture, color: 0xffe9a8, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    );
+    glint.position.y = 0.45;
+    g.add(turned, glint);
+    g.userData.glint = glint;
+    this.scene.add(g);
+    return g;
   }
 
   /** Whether a tree crown or boulder stands between two points, using the copy of each nearest the first point. */

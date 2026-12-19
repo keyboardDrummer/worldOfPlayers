@@ -543,7 +543,12 @@ export class Hud {
       prompt = `Press <kbd>E</kbd> for the angel's quest: 60 seconds in which every devil you kill or disarm pays +${PRESTIGE_PER_DEVIL}${me.carried ? '' : ', and a shield to disarm them with'}`;
     else if (nearQuestTotem && !me.ghost && me.quest) prompt = 'Finish your quest first';
     else if (me.ghost) prompt = sim.shopAt(me) && !this.shopOpen() ? 'Press <kbd>E</kbd> to open the shop' : '';
-    else if (sim.shackAt(me) && !sim.servable(me) && !sim.canClaim(me) && !sim.rangeMarker(me))
+    else if (sim.grabbable(me) && !this.shopOpen()) {
+      const name = weaponSpec(sim.grabbable(me)!.weapon)!.name.toLowerCase();
+      prompt = me.carried
+        ? `Press <kbd>E</kbd> to swap your ${weaponSpec(me.carried)!.name.toLowerCase()} for the ${name} on the ground`
+        : `Press <kbd>E</kbd> to pick up the ${name}`;
+    } else if (sim.shackAt(me) && !sim.servable(me) && !sim.canClaim(me) && !sim.rangeMarker(me))
       prompt = this.shopOpen() ? '' : 'Press <kbd>E</kbd> to open the <span class="shack">weapon shack</span>';
     else if (sim.servable(me)) prompt = 'Press <kbd>E</kbd> for a ball, then <kbd>Space</kbd> to jump into it';
     else if (sim.canClaim(me)) prompt = 'Press <kbd>E</kbd> to start a flower hunt here';
@@ -1024,7 +1029,7 @@ export class Hud {
 /** What F does with what you hold. */
 function attackHint(me: Player): string {
   const cls = weaponClass(me.item);
-  if (!cls) return '<span class="warn">no weapon: buy one at a <span class="shack">weapon shack</span></span>';
+  if (!cls) return '<span class="warn">no weapon: buy one at a <span class="shack">weapon shack</span>, or pick up a dropped one</span>';
   if (cls === 'shield') return '<kbd>F</kbd>/click: raise the shield (hold to keep it up; push it into someone to take their weapon)';
   return `<kbd>F</kbd>/click: ${cls === 'bow' ? 'shoot' : 'swing'}`;
 }

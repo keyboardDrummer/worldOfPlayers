@@ -42,11 +42,12 @@ import {
   pigeonAt,
   SURVIVAL_CALL_RANGE,
   SURVIVAL_RANGE,
+  DroppedWeapon,
 } from './sim';
 import { NavGrid } from './nav';
 import { SENSE_COST, SeekKind, WALK_SPEED, seekCost, sightRange, sprintSpeed } from './skills';
 import { COSMETICS } from './cosmetics';
-import { WEAPONS, WEAPON_SHACK_RANGE, Weapon, shotStats, weaponClass, weaponSpec } from './weapons';
+import { GRAB_RANGE, WEAPONS, WEAPON_SHACK_RANGE, Weapon, shotStats, weaponClass, weaponSpec } from './weapons';
 import type { RitualKind, WeaponShack } from './sim';
 
 /** How keen each role is to call for a duel when it picks something new to do. */
@@ -112,6 +113,8 @@ const ARM_RESERVE = 3;
 /** It walks at most this far to a shack for a better weapon, and gives up after ARM_PATIENCE seconds. */
 const ARM_DETOUR = 60;
 const ARM_PATIENCE = 25;
+/** An unarmed bot goes for a dropped weapon at most this far away. */
+const DROP_SIGHT = 30;
 
 /** How keen a ghost bot is to take revenge on its killer, rolled once per death. */
 const REVENGE_WISH: Record<Role, number> = { fighter: 0.9, guardian: 0.6, builder: 0.4 };
@@ -302,6 +305,9 @@ export class BotBrain {
   private shopTarget: { shop: Shop; item: string; until: number } | null = null;
   /** Whether it wants a weapon from a shack: one roll per life and per weapon carried. */
   private armRoll: { key: string; wants: boolean } | null = null;
+  /** A weapon on the ground it goes to pick up, and those it gave up on. */
+  private dropTarget: DroppedWeapon | null = null;
+  private readonly skipDrops = new Set<number>();
   private armTarget: { shack: WeaponShack; item: Weapon; until: number } | null = null;
   /** A finding spell to cast this tick. */
   private castSeek: SeekKind | null = null;
@@ -1178,10 +1184,17 @@ export class BotBrain {
   private wantsWeapon(): boolean {
     const sim = this.sim;
     const p = this.player;
+    this.dropTarget = null;
     if (p.ghost || p.item === 'catapult' || p.duel) {
       this.armTarget = null;
       return false;
     }
+    // Unarmed (everyone starts so), or on a quest to kill with only a shield, which cannot: it needs a weapon.
+    // (An angel's shield will do: disarming a devil pays as much as killing one.)
+    const killing = p.quest?.kind === 'devil' || p.quest?.kind === 'revenge';
+    const disarmed = p.carried === null || (p.carried === 'shield' && killing);
+    // A weapon lying close by is free: better than any shack.
+    if (disarmed && (this.dropTarget = this.nearbyDrop(killing))) return true;
     const t = this.armTarget;
     if (t) {
       if (p.carried === t.item || sim.time > t.until || p.coins < weaponSpec(t.item)!.price) {
@@ -1191,10 +1204,6 @@ export class BotBrain {
       }
       return true;
     }
-    // Unarmed (everyone starts so), or on a quest to kill with only a shield, which cannot: it needs a weapon.
-    // (An angel's shield will do: disarming a devil pays as much as killing one.)
-    const killing = p.quest?.kind === 'devil' || p.quest?.kind === 'revenge';
-    const disarmed = p.carried === null || (p.carried === 'shield' && killing);
     if (!disarmed && p.quest) return false;
     // On its way to join a survival gathering: join first (the group needs it there in time), buy later.
     if (!busy(p) && this.goal?.kind === 'totem' && this.goal.totem.kind === 'survival') return false;
@@ -1221,9 +1230,34 @@ export class BotBrain {
     return true;
   }
 
-  /** Walk to the weapon shack and buy the weapon. */
+  /** The nearest weapon on the ground it can use and reach before it is gone. */
+  private nearbyDrop(killing: boolean): DroppedWeapon | null {
+    const sim = this.sim;
+    const p = this.player;
+    let best: DroppedWeapon | null = null;
+    let bestD = DROP_SIGHT;
+    for (const d of sim.dropped) {
+      const gap = dist(p.pos, d.pos);
+      if (gap > bestD || this.skipDrops.has(d.id) || (killing && d.weapon === 'shield')) continue;
+      if (d.until - sim.time < gap / WALK_SPEED) continue;
+      best = d;
+      bestD = gap;
+    }
+    return best;
+  }
+
+  /** Walk to a dropped weapon and pick it up, or to the weapon shack and buy one. */
   private goArm(input: PlayerInput) {
     const p = this.player;
+    const drop = this.dropTarget;
+    if (drop) {
+      const gap = dist(p.pos, drop.pos);
+      if (gap > GRAB_RANGE - 0.8) this.moveTo(input, drop.pos, gap > 10 && p.stamina > 1);
+      else if (this.sim.grabbable(p)) input.interact = true;
+      // E does something else here (a totem, a flower): leave it.
+      else if (!p.action && !p.ritual) this.skipDrops.add(drop.id);
+      return;
+    }
     const { shack, item } = this.armTarget!;
     const d = dist(p.pos, shack.pos);
     if (d > WEAPON_SHACK_RANGE - 0.8) this.moveTo(input, shack.pos, p.carried === null && d > 10 && p.stamina > 1);
