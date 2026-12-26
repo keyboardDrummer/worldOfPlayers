@@ -2162,10 +2162,10 @@ export class WorldView {
         this.burst(e.at, e.y ?? y, [0x4a4a52, 0x9a9088], 50, 5, -0.6, 6);
       }
       else if (e.type === 'build') this.burst(e.at, y + 0.8, [0xd8c39a, 0xb07a40, 0xffffff], 40, 3.5, 4, 1.5);
-      else if (e.type === 'donate') this.burst(e.at, y + 1.5, [0xffcc33, 0xffe680], 24, 3, 6, 1.2);
+      else if (e.type === 'donate' || e.type === 'upkeep') this.burst(e.at, y + 1.5, [0xffcc33, 0xffe680], 24, 3, 6, 1.2);
       else if (e.type === 'teleport') this.burst(e.at, y + 1, [0x3fd0ff, 0xb8f0ff, 0xffffff], 40, 4, -2, 1.2);
       else if (e.type === 'shackHit') this.burst(e.at, y + 1.3, this.chipsAt(e.at), 26, 5, 10, 1.8);
-      else if (e.type === 'shackDown') {
+      else if (e.type === 'shackDown' || e.type === 'upkeepOut') {
         this.burst(e.at, y + 1.2, this.chipsAt(e.at, true), 80, 7, 11, 2.4);
         this.burst(e.at, y + 0.5, [0x9a9088, 0xb8afa6], 40, 3, -0.4, 3);
       }

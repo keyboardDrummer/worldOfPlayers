@@ -1,5 +1,5 @@
 /**
- * Checks the cobbler economy of the start zone (see balanceGuide.md): three cobblers pay their builders back before
+ * Checks the cobbler economy of the start zone (see balanceGuide.md): three cobblers in good spots pay their builders back before
  * lightning burns them down, a fourth does not. Plays games with 3 and with 4 cobblers, JOBS at a time.
  * Usage: npm run tune:cobblers [-- seeds, comma separated]
  */
@@ -40,8 +40,8 @@ console.log(`a cobbler lasts ${life.toFixed(1)} min (${burned} burned)`);
 const [three, four] = [3, 4].map((n) => {
   const rs = results.filter((r) => r.n === n);
   const share = mean(rs, (r) => r.sharePerMinute);
-  const profit = share * life - COST;
-  console.log(`${n} cobblers: ${share.toFixed(1)} coins/min to each builder, ${(100 * mean(rs, (r) => r.booted)).toFixed(0)}% of the living in boots: profit ${profit.toFixed(0)}`);
+  const profit = (share - rs[0].upkeep) * life - COST;
+  console.log(`${n} cobblers: ${share.toFixed(1)} coins/min to each builder at ${mean(rs, (r) => r.price).toFixed(2)} times the usual price, ${(100 * mean(rs, (r) => r.booted)).toFixed(0)}% of the living in boots: profit after upkeep ${profit.toFixed(0)}`);
   return profit;
 });
 const ok = three > 0 && four < 0;

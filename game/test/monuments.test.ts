@@ -120,12 +120,12 @@ describe('bringing a monument down', () => {
     expect(s.hp).toBe(monumentHp(8) - 1);
   });
 
-  it('stands up to lightning: a bolt is one hit', () => {
+  it('stands up to lightning: only shops burn', () => {
     const { sim, a } = setup();
     const s = build(sim, a)!;
     a.pos = v(150, 150);
     rules(sim).lightning(s.pos);
-    expect(s.hp).toBe(monumentHp(3) - 1);
+    expect(s.hp).toBe(monumentHp(3));
     const shack = sim.placeShack('melee', add(s.pos, v(0, 20)), 0, a);
     expect(shack.hp).toBe(SHACK_HP);
     rules(sim).lightning(shack.pos);

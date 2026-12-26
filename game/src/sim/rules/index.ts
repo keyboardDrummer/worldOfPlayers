@@ -35,6 +35,7 @@ import { SurvivalRules } from './survival';
 import { TotemRules } from './totems';
 import { TownRules } from './towns';
 import { WarRules } from './war';
+import { WaypointRules } from './waypoints';
 import { ZeppelinRules } from './zeppelins';
 import type { Sim } from '../sim';
 
@@ -66,6 +67,7 @@ export * from './totems';
 export * from './towns';
 export * from './types';
 export * from './war';
+export * from './waypoints';
 export * from './zeppelins';
 
 export const RULES = [
@@ -96,6 +98,7 @@ export const RULES = [
   TotemRules,
   TownRules,
   WarRules,
+  WaypointRules,
   ZeppelinRules,
 ] as const;
 
@@ -128,6 +131,7 @@ export interface AllRules
     TotemRules,
     TownRules,
     WarRules,
+    WaypointRules,
     ZeppelinRules {}
 
 type Union<T> = T extends unknown ? keyof T : never;

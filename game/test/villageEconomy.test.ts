@@ -3,7 +3,13 @@ import { AIDirector } from '../src/sim/ai';
 import { bestShop } from '../src/sim/keepers';
 import { dist, Vec2, within } from '../src/sim/math';
 import { populate, worldOptionsFor } from '../src/sim/roster';
-import { isShop, Shack, SHACK_COST } from '../src/sim/shacks';
+import {
+  isShop,
+  Shack,
+  SHACK_COST,
+  SHOP_UPKEEP,
+  SHOP_UPKEEP_EVERY,
+} from '../src/sim/shacks';
 import { VILLAGE_LINK, villages } from '../src/sim/shops';
 import { Sim } from '../src/sim/sim';
 import { World } from '../src/sim/world';
@@ -60,7 +66,7 @@ describe.runIf(env.VILLAGES)('villages in the start zone', () => {
     };
     const log = sim.log.bind(sim);
     sim.log = (type, ...rest) => {
-      if (on && (type === 'glass' || type === 'kite' || type === 'lightning')) add(type);
+      if (on && (type === 'glass' || type === 'kite' || type === 'lightning' || type === 'upkeepLow')) add(type);
       log(type, ...rest);
     };
     /** Whether a road leads to a place: one of its ends is there. */
@@ -93,6 +99,7 @@ describe.runIf(env.VILLAGES)('villages in the start zone', () => {
       for (const e of sim.events) {
         if (e.seq <= seq) continue;
         seq = e.seq;
+        if (on && e.type === 'upkeepOut') add(e.text.includes('waypoint') ? 'waypointsOut' : 'shopsOut');
         if (!on || (e.type !== 'kill' && e.type !== 'shackDown')) continue;
         add(e.type);
         const [by, q] = e.involves.map((id) => sim.player(id));
@@ -183,7 +190,7 @@ describe.runIf(env.VILLAGES)('villages in the start zone', () => {
     // (Over the whole game, warming up included.)
     for (const [k, x] of Object.entries(ai.packs.stats)) n[`pack ${k}`] = x;
     n.top = all[0] / Math.max(1, all.reduce((a, b) => a + b, 0));
-    console.log(`RESULT ${JSON.stringify({ ...n, minutes: secs / 60, cost: SHACK_COST })}`);
+    console.log(`RESULT ${JSON.stringify({ ...n, minutes: secs / 60, cost: SHACK_COST, upkeep: (SHOP_UPKEEP * 60) / SHOP_UPKEEP_EVERY })}`);
     expect(n.shops).toBeGreaterThan(0);
   }, 900_000);
 });

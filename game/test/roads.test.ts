@@ -123,7 +123,7 @@ describe('roads', () => {
     expect(fast[1]).toBeCloseTo(slow[1], 3);
   });
 
-  it('go when a player brings a waypoint down, or lightning does', () => {
+  it('go when a player brings a waypoint down, but lightning does them no harm', () => {
     const { sim, a, b, from, to, build } = setup();
     const first = build('waypoint', from)!;
     const second = build('waypoint', to, { links: [first.id] })!;
@@ -143,7 +143,7 @@ describe('roads', () => {
     expect(b.coins).toBe(coins + COINS_PER_WAYPOINT);
     expect(sim.shacks).toContain(first);
     (sim as unknown as { lightning(p: Vec2): void }).lightning(first.pos);
-    expect(sim.shacks).not.toContain(first);
+    expect(sim.shacks).toContain(first);
   });
 
   it('never run through water, trunks or boulders, and cross rivers only over bridges', () => {

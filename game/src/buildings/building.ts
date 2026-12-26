@@ -22,6 +22,11 @@ export const SHACK_RADIUS = 0.9;
 export const SHACK_HEIGHT = 2.6;
 /** Hits a shack takes: at the last one it comes down. */
 export const SHACK_HP = 3;
+/** A shop's upkeep: its owner pays this many coins, this often (seconds), wherever they are. */
+export const SHOP_UPKEEP = 8;
+export const SHOP_UPKEEP_EVERY = 60;
+/** When they cannot, it falls apart this much later (seconds), unless they have the coins before that. */
+export const SHOP_GRACE = 60;
 /** For a devil who brings a shack down. Less than it costs, so nobody gains by building one for a friend to wreck. */
 export const COINS_PER_SHACK = 200;
 
@@ -83,7 +88,7 @@ export interface Building extends Measures {
   devilPay?: number;
   /** Only a post beside its middle is solid: how far off, and which way from its front. */
   post?: { dist: number; angle: number };
-  /** Whether it sells something: a player at it can press E, and it keeps SHACK_GAP from other shops. */
+  /** Whether it sells something: a player at it can press E, it keeps SHACK_GAP from other shops, its owner pays upkeep, and lightning burns it down. */
   shop: boolean;
   /** Whether ghosts see and use it too. */
   ghosts: boolean;
@@ -95,8 +100,8 @@ export interface Building extends Measures {
   playersPer: number;
   /** Whether a devil bot goes out of its way to bring it down. */
   botsWreck: boolean;
-  /** Whether one bolt of lightning burns it down. Otherwise it is just one more hit. */
-  burns: boolean;
+  /** Whether it falls apart when nobody pays ahead for its upkeep (see sim/rules/waypoints.ts). Shops take theirs from their owner (see sim/rules/shops.ts). */
+  upkeep: boolean;
   /** What flies off when it is hit (left out: wood). */
   chips?(s: Shack): number[];
   /** Whether you go on placing the next one after building it. */
@@ -127,8 +132,8 @@ export const building = (b: Pick<Building, Told> & Partial<Building>): Building 
   cost: SHACK_COST,
   hp: SHACK_HP,
   designed: false,
-  burns: true,
   signSize: 0.85,
+  upkeep: false,
   share: SHACK_SHARE,
   radius: SHACK_RADIUS,
   height: SHACK_HEIGHT,

@@ -1,5 +1,5 @@
 import { building, SHACK_HP } from './building';
-import { pct } from './format';
+import { clock, pct } from './format';
 import { SIGNS } from '../mapIcons';
 
 /** A waypoint on its own. Its roads come on top, by the meter (see roadCost). */
@@ -28,6 +28,17 @@ export const ROAD_SPEED = 1.25;
 /** The most roads a new waypoint can start with. */
 export const ROAD_LINKS = 6;
 
+/** A waypoint's upkeep: one coin this often (seconds), from a random player who put some in it. */
+export const UPKEEP_EVERY = 20;
+/** The first of its upkeep is in its price: this long (seconds). */
+export const UPKEEP_FREE = 300;
+/** With less than this left (seconds), its owner and those who paid for it are warned. */
+export const UPKEEP_WARNING = 60;
+/** This close to its middle, a living player can pay for it. */
+export const UPKEEP_REACH = WAYPOINT_RADIUS + 1;
+/** What you can put in at once, as often as you like. */
+export const UPKEEP_PAYMENTS = [10, 50, 100, 500, 1000];
+
 /** What a waypoint and a teleporter have in common: roads run to them, and only their post is solid. */
 export const roadNode = {
   radius: POST_RADIUS,
@@ -53,11 +64,12 @@ export const waypoint = building({
   key: 6,
   name: 'Waypoint',
   article: 'a waypoint',
-  blurb: 'Roads run between these: everyone is faster on a road.',
+  blurb: 'Roads run between these: everyone is faster on a road. It needs upkeep.',
   color: 0xd8c39a,
   cost: WAYPOINT_COST,
   devilPay: COINS_PER_WAYPOINT,
   botsWreck: false,
+  upkeep: true,
   keepPlacing: true,
   placing: ({ plan }) => roadsText(plan),
   legend: 'road waypoint',
@@ -76,7 +88,10 @@ export const waypoint = building({
       The nearest is on to begin with. You can connect to anyone's waypoints. After placing one you go on with the next; <kbd>X</kbd> stops.</li>
       <li>Roads <b>curve</b>. They leave a waypoint along one of its four ways, so turning it bends the road, and they bend around trees and rocks by themselves.</li>
       <li>A road <b>cannot go through a river</b>, but it takes a bridge that is close to its way.</li>
-      <li>A waypoint is brought down like a shack: ${SHACK_HP} hits (on its signpost), or one bolt of lightning. <b>All its roads go with it.</b> It pays a devil +${COINS_PER_WAYPOINT}.</li>
+      <li>A waypoint is brought down like a shack: ${SHACK_HP} hits (on its signpost). <b>All its roads go with it.</b> It pays a devil +${COINS_PER_WAYPOINT}. Storms do it no harm.</li>
+      <li>A waypoint needs <b>upkeep</b>: 1 coin every ${UPKEEP_EVERY} s, after the first ${clock(UPKEEP_FREE)} minutes, which are in its price. When there is nothing left to pay it with, it falls apart.</li>
+      <li>Stand on one and press <kbd>E</kbd> to <b>pay ahead</b>, as much as you like, for anyone's waypoint. Several players can pay for the same one: each coin it uses comes from a random one of them.</li>
+      <li>However a waypoint comes to its end, everyone who paid <b>gets back what was not used</b> of theirs. So do you when you leave the game: the waypoint then has to do without your coins.</li>
     </ul>
     `,
   },

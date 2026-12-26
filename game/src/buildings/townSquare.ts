@@ -36,8 +36,6 @@ export const townSquare = building({
   post: { dist: TOWER_DIST, angle: Math.PI / 4 },
   designed: true,
   botsWreck: false,
-  // Stone: a town does not lose its name to one bolt.
-  burns: false,
   chips: () => [0xa9a79f, 0x8f8d86, 0xc8503c],
   placing({ sim, at, plan }) {
     const n = sim.shacks.filter((s) => s.owner >= 0 && isShop(s.kind) && within(s.pos, at, TOWN_REACH)).length;
@@ -55,7 +53,7 @@ export const townSquare = building({
       <li>Every shop within <b>${TOWN_REACH} m</b> of it earns its owner <b>${pct(TOWN_BOOST - 1)} more</b> on every sale, whoever built the square. Customers pay the same.</li>
       <li>Town squares keep at least <b>${TOWN_GAP} m</b> apart.</li>
       <li>It is a waypoint too: roads run to it just the same (see <i>Roads</i>).</li>
-      <li>It comes down like a shack, and pays a devil +${COINS_PER_TOWN}. Lightning does not burn it: a bolt counts as one hit. The name goes with it.</li>
+      <li>It comes down like a shack, and pays a devil +${COINS_PER_TOWN}. Lightning does it no harm. The name goes with it.</li>
     </ul>
     `,
   },

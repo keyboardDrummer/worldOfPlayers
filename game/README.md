@@ -366,6 +366,8 @@ The orbs circling a revival totem show its charges.
 | Players build the shacks (`src/buildings`, `src/sim/shacks.ts`) | None stand on the map at the start. Z opens the building menu; a see-through shack then shows where it will stand (2.8 m in front of you), the wheel or Z turns it, F or a click builds it. It costs 400 coins, and needs fairly level, clear, dry ground, 8 m from other shacks and 4 m from totems and posts |
 | Four buildings | Smithy (orange gable roof, chimney): sword, spear, great axe, shield, sword and shield. Bowyer (open stand, pointed green roof): bow, longbow, crossbow. Cobbler (round hut, teal roof): boots. Vehicle shop (hangar, round blue roof): bikes and zeppelins. (The market is under *Shops and clothes*) |
 | The builder's share | 17% (`SHACK_SHARE`) of what others spend there, at a smithy or bowyer 75% (`WEAPON_SHARE`), in coins; it adds up over sales and is paid in whole coins. Nothing for what you buy at your own |
+| Shop upkeep | The owner pays 8 coins a minute (`SHOP_UPKEEP`) for each shop, straight from their pocket, wherever they are, also as a ghost. When they cannot, they are warned, and it falls apart 60 s later (`SHOP_GRACE`) unless they have the coins by then; so does the shop of someone who left. Neutral shops have none. The rules are in `src/sim/rules/shops.ts` |
+| Lightning | Burns down shops only. Waypoints, teleporters, town squares and monuments it does no harm |
 | Three hits | Any blade or arrow from anyone but the builder takes one of its 3 hits; it looks worse after each (`src/buildings/models.ts`) and does not mend. A devil who brings one down gets +200: less than it costs, so building one for a friend to wreck never pays |
 | Only for the living | Ghosts do not see shacks and float through them. They are on the minimap and the Tab map as little houses (a white rim: yours) |
 | One thing at a time | What you buy takes the place of what you carry, and is yours until it wears out or you die: coming back to life, you have only the slingshot. A duel's lent sword stays in hand until the duel ends, then you hold what you bought |
@@ -390,10 +392,13 @@ Players build roads (`src/sim/roads.ts`) out of waypoints, which are buildings l
 | Price | A waypoint 30 coins, plus 1 coin per meter of road to each waypoint it is connected to (at most 60 m away, anyone's). While placing, digits turn the road to each waypoint in reach on and off |
 | Curves | A road leaves a waypoint along the closest of its four ways, so turning the waypoint shapes the curve, and bends around trees and boulders. Dense woods stop it |
 | Rivers | A road cannot cross one, unless a bridge is close to its way: then it goes over that |
-| Coming down | 3 hits on the signpost, or one bolt of lightning; its roads go with it. A devil gets +15. |
+| Coming down | 3 hits on the signpost, or no upkeep left; its roads go with it. Storms do a waypoint no harm. A devil gets +15 |
+| Upkeep | A waypoint uses 1 coin every 20 s (`UPKEEP_EVERY`), after the first 5 minutes (`UPKEEP_FREE`), which are in its price. Without coins it falls apart; its owner and whoever paid are warned a minute before. The rules are in `src/sim/rules/waypoints.ts` |
+| Paying ahead | E on a waypoint: anyone alive, for anyone's, as much as they like. Each tick uses a coin of a random player who still has some in it |
+| Unused upkeep | Goes back to those who paid when the waypoint comes down, and to a player who leaves the game (the waypoint loses it). Teleporters have no upkeep |
 | In the game state | Only the waypoints and which ones they are connected to: every browser works out the same course from those and the land |
 | Teleporters | 1500 coins each. A waypoint that is also linked to one other teleporter, at any distance: hold E on it for 1.5 s. If one falls, the other can be linked to a new one. A devil gets +200 for one |
-| Bots | They lay roads from the middle of their villages to games close by, and walk along a road when that is quicker (seldom: see *Prices and villages* in `balanceGuide.md`). They do not use teleporters |
+| Bots | They lay roads from the middle of their villages to games close by, and walk along a road when that is quicker (seldom: see *Prices and villages* in `balanceGuide.md`). They put 30 coins at a time in their waypoints when less than 3 minutes are left. They do not use teleporters |
 
 ### Towns
 
@@ -403,7 +408,7 @@ Players build roads (`src/sim/roads.ts`) out of waypoints, which are buildings l
 | Profit | Every shop within 20 m earns its owner 5% more on each sale, whoever built the square. Customers pay the same |
 | Distance | Town squares keep 50 m apart |
 | Roads | It is a waypoint too: roads run to it |
-| Coming down | 3 hits, and a bolt of lightning is one of those. A devil gets 100. The name goes with it |
+| Coming down | 3 hits; lightning does it no harm. It has no upkeep. A devil gets 100. The name goes with it |
 | Bots | Whoever has a shop in a village of two or more, and 600 coins, builds one in the middle, with a name from a list |
 
 ### Monuments
@@ -412,7 +417,7 @@ Players build roads (`src/sim/roads.ts`) out of waypoints, which are buildings l
 | --- | --- |
 | A statue of yourself (`src/sim/monuments.ts`) | Z, then 9: choose a size (3 to 12 m), one of 13 poses (from Rodin's Thinker to a head spin), stone, bronze, silver or gold (looks only) and a text of up to 80 characters, then place it like a shack. It shows your name, and wears what you wore |
 | Hella expensive | 500 · size² coins: 4500 for 3 m, 72000 for 12 m |
-| Hits | 10 per meter, from anyone but the builder. Lightning counts as one hit. A devil gets the +200 of a shack; bots leave monuments alone |
+| Hits | 10 per meter, from anyone but the builder. Lightning does it no harm. A devil gets the +200 of a shack; bots leave monuments alone |
 | Donation box | E next to it reads it and gives coins to its builder at once, while they are in the game |
 
 ### Boots
@@ -555,6 +560,7 @@ bird in flight, and it takes up to 0.8 s extra to line up the next one, so human
 - `src/sim/bike.ts`, `src/render/bike.ts`: the bike's numbers and its model (the riding itself is in `src/sim/rules/bikes.ts`); `src/sim/zeppelin.ts`, `src/render/zeppelin.ts`: the same for the zeppelin.
 - `src/sim/weapons.ts`, `src/shack.ts`, `src/render/weapons.ts`: the weapons and shield, what a shack sells, and the weapon models; `src/sim/shacks.ts`: what holds for every shack.
 - `src/sim/monuments.ts`, `src/monument.ts`, `src/render/monuments.ts`: monuments' numbers, their window and their model.
+- `src/sim/rules/waypoints.ts`, `src/waypoint.ts`: the upkeep of waypoints, and its window.
 - `src/buildings/`: every kind of building in a file of its own: its price and rules, what bots do with it, its place in the menus, on the map and in the manual, and what it sells; next to it (`.model.ts`) how it looks. To add a building, write those two files and add a line to `index.ts` and to `models.ts`.
 - `src/net.ts`: browser-hosted multiplayer over WebRTC.
 - `src/audio.ts`: generated music and sound effects (Web Audio, no audio files). Each song is a style (chords, scale, instruments, drum patterns); the music speeds up and adds drums during a hunt, and gets more urgent in the last 15 seconds of your own hunt.

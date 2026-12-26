@@ -133,6 +133,7 @@ export class MovementRules extends OnSim {
     if (input.mount) this.mount(p);
     if (input.build) this.build(p, input.build, input.aim);
     if (input.donate) this.donate(p, input.donate);
+    if (input.payUpkeep) this.payUpkeep(p, input.payUpkeep);
     if (input.contract) this.makeContract(p, input.contract);
     if (input.takeContract !== undefined) this.takeContract(p, input.takeContract);
     if (input.ritual) this.startRitual(p, input.ritual, input.duelFriends);

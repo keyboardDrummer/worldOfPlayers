@@ -162,9 +162,9 @@ export class ContractRules extends OnSim {
     return !!target && target !== q && this.killRewards(q, target);
   }
 
-  /** Coins of p's that are set aside for contracts: theirs again if nothing has to be paid. */
+  /** Coins of p's that are set aside for contracts, and for the upkeep of waypoints: theirs again if nothing has to be paid. */
   setAside(this: Sim, p: Player): number {
-    let sum = 0;
+    let sum = this.upkeepOf(p);
     for (const o of this.contracts) {
       if (o.by === p.id) sum += o.held;
       if (o.takers.includes(p.id)) sum += o.stake;

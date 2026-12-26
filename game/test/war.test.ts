@@ -166,6 +166,8 @@ describe('a pack of devils', () => {
   function raiders() {
     const all = setup();
     const { sim, shops, east } = all;
+    // (For the upkeep of their shops.)
+    all.ann.coins = all.ben.coins = 1000;
     const ai = new AIDirector(sim, 6);
     const t = sim.totems.find((x) => x.kind === 'devil')!;
     sim.totems.splice(0, sim.totems.length, t);
