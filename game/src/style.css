@@ -276,6 +276,20 @@ small, .small { color: #56644d; font-size: 12px; }
 #build-menu button { padding: 5px 10px; }
 #ritual-menu .note, #build-menu .note { margin: 6px 0; color: #6b6b5a; }
 
+/* A waypoint's upkeep (see waypoint.ts). */
+#waypoint { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100vw - 32px)); max-height: 88vh; overflow: auto; box-sizing: border-box; background: rgba(255,253,246,0.97); border: 3px solid #b08d57; border-radius: 16px; padding: 12px 18px 8px; box-shadow: 0 10px 40px rgba(90,60,0,0.35); pointer-events: auto; z-index: 20; animation: slide-in 0.2s ease-out; }
+#waypoint .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+#waypoint h2 { margin: 0; color: #7a5a2b; font-size: 20px; overflow-wrap: anywhere; }
+#waypoint .coins { color: #b47d00; font-size: 16px; white-space: nowrap; }
+#waypoint p { margin: 8px 0; }
+#waypoint ul { margin: 4px 0 10px; padding-left: 20px; max-height: 120px; overflow: auto; }
+#waypoint .small { font-size: 12px; color: #6b6b5a; }
+#waypoint .warn { color: #c62828; }
+#waypoint .row { display: flex; flex-wrap: wrap; gap: 6px; }
+#waypoint button { flex: 1; font: inherit; font-weight: bold; white-space: nowrap; cursor: pointer; padding: 5px 4px; border: 1px solid #b47d00; border-radius: 8px; background: #b47d00; color: #fff; }
+#waypoint button small { display: block; font-weight: normal; font-size: 11px; color: #fff; }
+#waypoint button:disabled { background: #ccc; border-color: #ccc; color: #777; cursor: default; }
+
 /* The weapon shack: iron and fire instead of the ghost market's violet. */
 #shack { border-color: #e0662a; box-shadow: 0 10px 40px rgba(90,30,0,0.35); }
 #shack h2 { color: #a8431a; }

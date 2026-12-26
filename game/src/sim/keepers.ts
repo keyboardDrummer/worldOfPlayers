@@ -35,6 +35,7 @@ import {
   ShackKind,
   shackSpec,
   TOWN_BOOST,
+  UPKEEP_REACH,
   WAYPOINT_COST,
 } from './shacks';
 import {
@@ -129,9 +130,9 @@ const SAME_KIND = 95;
 /** A new village needs room for at least this many shops. */
 const ROOM = 4;
 /** A founder looks at this many places, this far from the middle of a game (meters). */
-const SITES = 10;
-const SITE_NEAR = 16;
-const SITE_FAR = 32;
+export const SITES = 10;
+export const SITE_NEAR = 16;
+export const SITE_FAR = 32;
 /** How long a keeper expects a shop to stand (minutes). */
 const LIFE = 10;
 /** Each other shop around the square makes a place this much better: customers come by for that one too. */
@@ -142,6 +143,9 @@ const LOOK_EVERY = 6;
 const PATIENCE = 20;
 /** The most roads it lays from its square. */
 const ROADS = 2;
+/** It pays for the upkeep of its waypoints when they have less than this left (seconds), this many coins at a time. */
+const UPKEEP_LOW = 180;
+const UPKEEP_PAY = 30;
 
 interface Errand {
   /** Where it will stand, and the way it faces (its front will face the bot). */
@@ -160,6 +164,8 @@ export class Keeper {
   private lookAt: number;
   /** The shop it walks to, to set its prices, and until when it tries. */
   private round: { shop: Shack; until: number } | null = null;
+  /** The waypoint it walks to, to pay for its upkeep, and until when it tries. */
+  private chore: { waypoint: Shack; until: number } | null = null;
   /** It just built a shop: its prices can be set right away. */
   private fresh = false;
   private readonly pricedAt = new Map<number, number>();
@@ -191,9 +197,9 @@ export class Keeper {
     return kind && isShop(kind) ? kind : undefined;
   }
 
-  /** Whether it is on its way to build something, or to a shop of its own. */
+  /** Whether it is on its way to build something, or to a shop or waypoint of its own. */
   get busy(): boolean {
-    return !!this.errand || !!this.round || this.fresh;
+    return !!this.errand || !!this.chore || !!this.round || this.fresh;
   }
 
   /** When a shop was last looked after. */
@@ -206,7 +212,7 @@ export class Keeper {
   wants(free: boolean, idle: boolean): boolean {
     const { sim } = this;
     if (!free) {
-      this.errand = this.round = null;
+      this.errand = this.chore = this.round = null;
       return false;
     }
     if (this.errand && (sim.time > this.errand.until || (this.building && this.late(this.building, this.errand.spot)))) {
@@ -214,6 +220,8 @@ export class Keeper {
       this.lookAt = sim.time + PATIENCE;
     }
     if (this.errand) return true;
+    if (this.chore && (sim.time > this.chore.until || !sim.shacks.includes(this.chore.waypoint))) this.chore = null;
+    if (this.chore) return true;
     if (this.round && (sim.time > this.round.until || !sim.shacks.includes(this.round.shop))) this.round = null;
     if (this.round) return true;
     if (!idle && !this.fresh) return false;
@@ -228,7 +236,8 @@ export class Keeper {
   /** Thinks about building, now and then. `shortages`: the kinds there are too few of. `reserve`: it builds only with this many times the cost in coins. */
   look(shortages: ShackKind[], reserve: number) {
     const { sim, me } = this;
-    if (this.errand || sim.time < this.lookAt) return;
+    if (this.errand || this.chore || sim.time < this.lookAt) return;
+    if (this.upkeep()) return;
     this.lookAt = sim.time + LOOK_EVERY;
     if (this.found() || this.road()) return;
     if (!sim.world.zoneAt(me.pos).villages || me.coins < SHACK_COST * reserve) return;
@@ -298,6 +307,7 @@ export class Keeper {
       for (const kind of shortages) {
         if (!TRADE[kind] || this.crowded(kind, square)) continue;
         const earns = bestLevel(sim, kind, square, me.id).earns * LIFE * (1 + COMPANY * company) * (townAt(sim.shacks, square) ? TOWN_BOOST : 1) * Math.exp(rng.range(-0.2, 0.2));
+        // (Not the upkeep: what it expects to earn is on the low side, and in Frozen Hell bots then build too little for two villages.)
         const score = earns - SHACK_COST - dist(me.pos, square) * WALK_COIN;
         if (score > 0 && (!best || score > best.score)) best = { kind, square, score };
       }
@@ -382,6 +392,21 @@ export class Keeper {
   /** Whether it lays roads (off: to measure what those do). */
   roads = true;
 
+  /** As long as it has a shop, it keeps up the waypoints it built, and the one on its square, whoever built that. */
+  private upkeep(): boolean {
+    const { sim, me } = this;
+    if (!this.roads || me.coins < UPKEEP_PAY * 2) return false;
+    const shops = this.shops();
+    if (!shops.length) return false;
+    const square = squareOf(shops[0]);
+    const low = sim.shacks.filter((s) => s.upkeepAt !== undefined && (s.owner === me.id || within(s.pos, square, SQUARE)) && sim.upkeepLeft(s) < UPKEEP_LOW);
+    if (!low.length) return false;
+    const waypoint = low.reduce((a, b) => (dist(b.pos, me.pos) < dist(a.pos, me.pos) ? b : a));
+    this.lookAt = sim.time + LOOK_EVERY;
+    this.chore = { waypoint, until: sim.time + PATIENCE + (1.3 * dist(waypoint.pos, me.pos)) / WALK_SPEED };
+    return true;
+  }
+
   /** Works for its shops. Returns where it wants to walk to, if anywhere. */
   work(input: PlayerInput): Vec2 | null {
     const { sim, me } = this;
@@ -396,6 +421,14 @@ export class Keeper {
       input.build = e.order;
       input.aim = e.facing;
       this.fresh = isShop(e.order.kind);
+      return null;
+    }
+    const waypoint = this.chore?.waypoint;
+    if (waypoint) {
+      if (dist(me.pos, waypoint.pos) > UPKEEP_REACH - 0.8) return waypoint.pos;
+      this.chore = null;
+      // (Someone else may just have paid.)
+      if (sim.upkeepLeft(waypoint) < UPKEEP_LOW && me.coins >= UPKEEP_PAY) input.payUpkeep = { to: waypoint.id, amount: UPKEEP_PAY };
       return null;
     }
     const shop = this.round?.shop;

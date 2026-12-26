@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { AIDirector } from '../src/sim/ai';
 import { populate, worldOptionsFor } from '../src/sim/roster';
-import { isShop, SHACK_COST, ShackKind } from '../src/sim/shacks';
+import {
+  isShop,
+  SHACK_COST,
+  ShackKind,
+  SHOP_UPKEEP,
+  SHOP_UPKEEP_EVERY,
+} from '../src/sim/shacks';
 import { Sim } from '../src/sim/sim';
 import { World } from '../src/sim/world';
 import { zoneOf } from '../src/sim/zones';
@@ -73,7 +79,7 @@ describe.runIf(env.CONTRACT_ZONE)('what contracts do', () => {
         if (e.type === 'contractLost') add('protectionCost', -Number(/: (\d+) coins/.exec(e.text)![1]));
       }
     }
-    console.log(`RESULT ${JSON.stringify({ ...n, cost: SHACK_COST })}`);
+    console.log(`RESULT ${JSON.stringify({ ...n, cost: SHACK_COST, upkeep: (SHOP_UPKEEP * 60) / SHOP_UPKEEP_EVERY })}`);
     expect(n.shackMinutes).toBeGreaterThan(0);
   }, 900_000);
 });

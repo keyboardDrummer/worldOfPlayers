@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AIDirector, BOT_PROTECT, BOT_TYPES } from '../src/sim/ai';
 import { CONTRACT_MAX_COINS, ContractOrder, isContractOrder } from '../src/sim/contracts';
-import { SHACK_HP } from '../src/sim/shacks';
+import { SHACK_HP, SHOP_UPKEEP } from '../src/sim/shacks';
 import { emptyInput, Player, Sim } from '../src/sim/sim';
 import { World } from '../src/sim/world';
 import { Guest, makeSnapshot, sanitizeInput } from '../src/net';
@@ -59,8 +59,9 @@ describe('protect contracts', () => {
     expect(sim.contracts).toEqual([]);
     // It lasts from when it was made: 90 of its 120 seconds were protected.
     expect(b.coins).toBe(1089);
-    expect(a.coins).toBe(1000 - 89);
-    expect(total(sim)).toBe(3000);
+    // (And two minutes of upkeep for the shop.)
+    expect(a.coins).toBe(1000 - 89 - 2 * SHOP_UPKEEP);
+    expect(total(sim)).toBe(3000 - 2 * SHOP_UPKEEP);
   });
 
   it('when it is destroyed, the taker pays the creator', () => {
@@ -188,7 +189,7 @@ describe('a limit on the players', () => {
     expect(b.coins).toBeGreaterThanOrEqual(1119);
     expect(c.coins).toBeGreaterThanOrEqual(1059);
     expect(c.coins).toBeLessThanOrEqual(1060);
-    expect(total(sim)).toBe(4000);
+    expect(total(sim)).toBe(4000 - 2 * SHOP_UPKEEP);
   });
 
   it('when it is destroyed, each protector pays; one who left does not, and their place is free again', () => {

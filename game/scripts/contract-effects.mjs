@@ -38,7 +38,7 @@ for (const contracts of ways) {
   const life = sum('shackMinutes') / sum('lost');
   const earns = sum('builderShare') / sum('shackMinutes');
   console.log(`${zone}, ${contracts === '1' ? 'with' : 'without'} contracts (${rs.length} games):`);
-  console.log(`  shops: ${(sum('shackMinutes') / minutes).toFixed(1)} standing, each lasts ${life.toFixed(2)} min and earns ${earns.toFixed(0)} coins/min: profit ${((earns - sum('protectionCost') / sum('shackMinutes')) * life - rs[0].cost).toFixed(0)}, after ${((sum('protectionCost') / sum('shackMinutes')) * life).toFixed(0)} for protection`);
+  console.log(`  shops: ${(sum('shackMinutes') / minutes).toFixed(1)} standing, each lasts ${life.toFixed(2)} min and earns ${earns.toFixed(0)} coins/min: profit after upkeep ${((earns - rs[0].upkeep - sum('protectionCost') / sum('shackMinutes')) * life - rs[0].cost).toFixed(0)}, and after ${((sum('protectionCost') / sum('shackMinutes')) * life).toFixed(0)} for protection`);
   console.log(`  each player: ${(sum('earned') / minutes / 40).toFixed(0)} coins/min, ${(sum('deaths') / minutes / 40).toFixed(3)} deaths/min; ${(sum('ghostTime') / minutes).toFixed(1)} ghosts at a time`);
   if (contracts !== '1') continue;
   const free = (sum('shackMinutes') - sum('guardedMinutes')) / Math.max(1, sum('lost') - sum('lostGuarded'));

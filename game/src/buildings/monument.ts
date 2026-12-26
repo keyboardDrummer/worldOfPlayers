@@ -34,7 +34,6 @@ export const monument = building({
   neutral: false,
   // Far too many hits for the time a devil has.
   botsWreck: false,
-  burns: false,
   chips: ({ monument: m }) => [m ? finishSpec(m.finish).color : 0xa9a79f, 0x8f8d86, 0x5c5a55],
   legend: 'monument',
   sign: SIGNS.statue,
@@ -65,7 +64,7 @@ export const monument = building({
       <h4>Bringing one down</h4>
       <ul>
         <li>It takes <b>${MONUMENT_HITS} hits for every meter</b>, from any blade or arrow but its builder's. It cracks, then loses an arm, and does not mend.</li>
-        <li>Lightning does not burn it: a bolt counts as one hit.</li>
+        <li>Lightning does it no harm.</li>
         <li>It pays a devil the same as a shack: +${COINS_PER_SHACK}.</li>
       </ul>`,
     },

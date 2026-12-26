@@ -124,12 +124,13 @@ describe('a town square', () => {
     expect(square.town).toBe('Beaton');
   });
 
-  it('takes the name with it when it comes down, but not at one bolt of lightning', () => {
+  it('takes the name with it when it comes down, and lightning does not bring it down', () => {
     const { sim, a, b } = setup();
     const s = sim.placeShack('town', a.pos, 0, a, [], undefined, 'Annville');
     const shop = sim.placeShack('boots', add(a.pos, v(8, 0)), 0, a);
-    sim.hitShack(s, undefined);
+    for (let i = 0; i < 5; i++) sim.hitShack(s, undefined);
     expect(shop.village).toBe('Annville');
+    sim.hitShack(s, b, 'axe');
     sim.hitShack(s, b, 'axe');
     sim.hitShack(s, b, 'axe');
     expect(sim.shacks).not.toContain(s);

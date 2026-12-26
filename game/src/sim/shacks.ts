@@ -33,6 +33,9 @@ export {
   SHACK_HP,
   SHACK_RADIUS,
   SHACK_SHARE,
+  SHOP_GRACE,
+  SHOP_UPKEEP,
+  SHOP_UPKEEP_EVERY,
 } from '../buildings/building';
 export * from '../buildings/teleporter';
 export * from '../buildings/townSquare';
@@ -65,6 +68,10 @@ export interface Shack {
   earned: number;
   /** A shop only: its prices, against the usual ones (see shops.ts). */
   price: number;
+  /** A shop only: when its owner pays its next upkeep. */
+  dueAt?: number;
+  /** A shop only: its owner could not pay its upkeep, and it falls apart then if they still cannot. */
+  fallsAt?: number;
   /** A shop only: the name of the town it is in, if any (see Sim.nameTowns). */
   village?: string;
   /** A town square only: the name its builder gave the town. */
@@ -73,6 +80,12 @@ export interface Shack {
   monument?: Monument;
   /** A waypoint only: the older waypoints (ids) its builder ran a road to. Those that are gone no longer count. */
   links?: number[];
+  /** A waypoint only: coins players put in it for its upkeep that are not used yet, by player (id). Each has at least one. */
+  upkeep?: { id: number; name: string; coins: number }[];
+  /** A waypoint only: when it uses the next coin, or falls apart if there is none. */
+  upkeepAt?: number;
+  /** A waypoint only: its upkeep has nearly run out, and those it concerns were told. */
+  upkeepLow?: boolean;
   /** A teleporter only: the older one (id) it was linked to when it was built (see Sim.gateOf). */
   gate?: number;
 }

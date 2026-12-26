@@ -38,7 +38,7 @@ export const teleporter = building({
       <li>The second one you build is linked to your first. <kbd>0</kbd> chooses another teleporter that has no link yet, also someone else's.</li>
       <li>Stand on it and <b>hold <kbd>E</kbd></b> for ${r1(TELEPORT_SECONDS)} s. Anyone alive can use it, for free, but not on a bike. A stone that stuns you stops it.</li>
       <li>A column of light stands on it when it goes somewhere. If one of the two comes down, the other goes nowhere until a new one is linked to it.</li>
-      <li>It comes down like a shack, and pays a devil +${COINS_PER_SHACK}. So does lightning burn it: mind where you put it.</li>
+      <li>It comes down like a shack, and pays a devil +${COINS_PER_SHACK}. Lightning does it no harm, and it has no upkeep.</li>
     </ul>
     `,
   },

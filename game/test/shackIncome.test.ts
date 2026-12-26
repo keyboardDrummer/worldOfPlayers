@@ -6,6 +6,8 @@ import {
   SHACK_COST,
   ShackKind,
   SHACKS,
+  SHOP_UPKEEP,
+  SHOP_UPKEEP_EVERY,
 } from '../src/sim/shacks';
 import { Sim } from '../src/sim/sim';
 import { World } from '../src/sim/world';
@@ -55,7 +57,7 @@ describe.runIf(env.SHACK_ZONE)('what shacks earn', () => {
       if (!o.minutes) continue;
       const spent = o.sales / minutes;
       const life = o.minutes / Math.max(1, o.lost);
-      const pays = ((o.earned / minutes) * life) / SHACK_COST;
+      const pays = ((o.earned / minutes) * life) / (SHACK_COST + (SHOP_UPKEEP * 60 * life) / SHOP_UPKEEP_EVERY);
       console.log(`${env.SHACK_ZONE} ${kind}: ${spent.toFixed(0)} coins spent a minute, ${(o.minutes / minutes).toFixed(1)} standing, each lasts ${life.toFixed(1)} min: ${pays.toFixed(1)} pay`);
     }
     expect(of.get('boots')!.sales).toBeGreaterThan(0);

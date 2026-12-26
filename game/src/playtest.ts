@@ -31,6 +31,8 @@ import {
   isShop,
   SHACK_COST,
   SHACKS,
+  SHOP_UPKEEP,
+  SHOP_UPKEEP_EVERY,
   TELEPORTER_COST,
 } from './sim/shacks';
 import { Skills } from './sim/skills';
@@ -103,7 +105,7 @@ export const PLAYTESTS: Playtest[] = [
   {
     id: 'roads',
     label: 'Roads and teleporters',
-    help: 'A bridge over the river, a road that starts near it, two linked teleporters, and plenty of coins. Build waypoints (Z, 6): the digits turn the road to each waypoint around on and off, turning one shapes the curve. Try to get a road over the bridge. Hold E on a teleporter to go to the other one, or build two of your own (Z, 7).',
+    help: 'A bridge over the river, a road that starts near it, two linked teleporters, and plenty of coins. Build waypoints (Z, 6): the digits turn the road to each waypoint around on and off, turning one shapes the curve. Try to get a road over the bridge. Press E on a waypoint to pay for its upkeep; the ones there have some of their owner in them, but one runs out soon. Hold E on a teleporter to go to the other one, or build two of your own (Z, 7).',
   },
   {
     id: 'contracts',
@@ -137,6 +139,16 @@ export interface PlaytestRun {
 }
 
 export function startPlaytest(id: string, sim: Sim, opts: PlaytestOptions): PlaytestRun {
+  const run = setUp(id, sim, opts);
+  // Whoever has a shop here can pay its upkeep for an hour.
+  for (const s of sim.shacks) {
+    const owner = isShop(s.kind) ? sim.player(s.owner) : undefined;
+    if (owner) owner.coins = Math.max(owner.coins, (SHOP_UPKEEP * 3600) / SHOP_UPKEEP_EVERY);
+  }
+  return run;
+}
+
+function setUp(id: string, sim: Sim, opts: PlaytestOptions): PlaytestRun {
   switch (id) {
     case 'fight':
       return fightTest(sim, opts);
@@ -434,6 +446,9 @@ function roadTest(sim: Sim, opts: PlaytestOptions): PlaytestRun {
       }
     }
   }
+  // Paid for by their owner, but the last one runs out while you watch.
+  for (const s of sim.shacks) if (s.upkeepAt !== undefined && s !== last) s.upkeep = [{ id: other.id, name: other.name, coins: 100 }];
+  last.upkeepAt = sim.time + 90;
   const gate = sim.placeShack('teleporter', spot(start, 6, 14), 0, other);
   sim.placeShack('teleporter', spot(start, 90, 140), 0, other).gate = gate.id;
   return { me, look: heading(bridge.dir), step() {} };

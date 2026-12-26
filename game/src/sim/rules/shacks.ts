@@ -40,6 +40,8 @@ import {
   ShackKind,
   shackRadius,
   shackSpec,
+  SHOP_UPKEEP_EVERY,
+  UPKEEP_FREE,
 } from '../shacks';
 import type { Sim, SimOptions } from '../sim';
 import { Weapon } from '../weapons';
@@ -214,16 +216,19 @@ export class ShackRules extends OnSim {
     const s: Shack = { id: this.nextShackId++, kind, pos: wrap(pos), turn, hp: shackHp({ kind, monument }), owner: owner?.id ?? -1, ownerName: owner?.name ?? 'Someone', sales: 0, earned: 0, price: 1, ...(links.length ? { links } : {}), ...(monument ? { monument } : {}), ...(kind === 'town' ? { town: town ?? this.freeTownName(this.shackRng.next()) } : {}) };
     this.shacks.push(s);
     if (isShop(kind) || kind === 'town') this.nameTowns();
+    if (shackSpec(kind).upkeep) s.upkeepAt = this.time + UPKEEP_FREE;
+    if (isShop(kind)) s.dueAt = this.time + SHOP_UPKEEP_EVERY;
     return s;
   }
 
   /**
    * A blow or an arrow hits a shack. At the last one it comes down, which pays a devil. Your own you cannot harm.
-   * Lightning (no one, no weapon) burns it down at once: storms keep the number of shacks in check. A monument does not burn: to it a bolt is one more hit.
+   * Lightning (no one, no weapon) burns a shop down at once: storms keep the number of shops in check. Other buildings it cannot harm.
    */
   hitShack(this: Sim, s: Shack, by: Player | undefined, weapon?: Weapon) {
     if (by && by.id === s.owner) return;
-    s.hp = by || weapon || !shackSpec(s.kind).burns ? s.hp - 1 : 0;
+    if (!by && !weapon && !isShop(s.kind)) return;
+    s.hp = by || weapon ? s.hp - 1 : 0;
     const what = shackSpec(s.kind).name.toLowerCase();
     const name = s.owner < 0 ? `an old ${what}` : `${s.ownerName}'s ${what}`;
     // No one and no weapon: lightning.
@@ -241,7 +246,8 @@ export class ShackRules extends OnSim {
       const pay = this.payWreck(by, s, shackSpec(s.kind).devilPay ?? this.payAt(s.pos).shack);
       if (pay) bonus = ` (+${pay}${this.packOf(by).length > 1 ? ' each' : ''})`;
     }
-    this.log('shackDown', `${who} ${by || weapon || !shackSpec(s.kind).burns ? 'brought' : 'burned'} down ${name}${bonus}`, 'bad', involves, s.pos, undefined, weapon);
+    this.log('shackDown', `${who} ${by || weapon ? 'brought' : 'burned'} down ${name}${bonus}`, 'bad', involves, s.pos, undefined, weapon);
+    this.returnUpkeep(s);
     this.failProtection((o) => o.shack === s.id, by, s.pos);
   }
 

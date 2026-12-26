@@ -9,7 +9,7 @@ import {
   within,
   wrap,
 } from '../math';
-import { shackRadius } from '../shacks';
+import { isShop, shackRadius } from '../shacks';
 import type { Sim, SimOptions } from '../sim';
 import {
   BURN_RADIUS,
@@ -108,13 +108,13 @@ export class StormRules extends OnSim {
     }
   }
 
-  /** A bolt lands: it kills the living close by (also the just revived), burns down the shacks it hits, and harms a zeppelin above. */
+  /** A bolt lands: it kills the living close by (also the just revived), burns down the shops it hits, and harms a zeppelin above. */
   lightning(this: Sim, pos: Vec2) {
     this.log('lightning', 'Lightning struck', 'info', [], pos);
     for (const p of [...this.players]) if (!p.ghost && !this.aloft(p) && within(p.pos, pos, STRIKE_RADIUS)) this.kill(p, undefined, 'lightning');
     // (It protects whoever is aboard.)
     for (const z of [...this.zeppelins]) if (within(z.pos, pos, STRIKE_RADIUS + HULL_RADIUS)) this.hitZeppelin(z, ZEPPELIN_LIGHTNING, undefined, z.y + HULL_UP);
-    for (const x of [...this.shacks]) if (within(x.pos, pos, BURN_RADIUS + shackRadius(x))) this.hitShack(x, undefined);
+    for (const x of [...this.shacks]) if (isShop(x.kind) && within(x.pos, pos, BURN_RADIUS + shackRadius(x))) this.hitShack(x, undefined);
     if (!this.world.blocked(pos)) this.glass.push({ id: this.nextGlassId++, pos: { ...pos }, until: this.time + GLASS_SECONDS });
   }
 
