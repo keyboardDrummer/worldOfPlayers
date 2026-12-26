@@ -1,6 +1,6 @@
 /**
  * What each zone looks like, so you can tell where you are by looking around: the start is a bright
- * spring day, the average zone an autumn afternoon, and the warzone a frozen forest cut by
+ * spring day, the average zone a desert cut by canyons, and the warzone a frozen forest cut by
  * rivers of lava. Only colours, light and things in the air: the shape of the land is part of the rules (see sim/zones.ts).
  */
 import * as THREE from 'three';
@@ -32,6 +32,8 @@ export interface ZoneLook {
   /** Tree crowns come in these colours. */
   leaves: number[];
   bush: number;
+  /** Bushes in several colours, instead of all in the one above. */
+  bushes?: number[];
   boulder: number;
   tuft: number;
   tufts: number;
@@ -48,6 +50,20 @@ export interface ZoneLook {
   crystals?: number;
   /** Lava in the streams instead of water, and the colour it casts on its banks. */
   lava?: { glow: number };
+  /** A desert: its own plants (see desert.ts), green ground around the groves, and hills in layers of colour. */
+  desert?: {
+    /** The ground of an oasis. */
+    oasis: number;
+    /** The layers of rock that show on the higher ground, from low to high, over and over. */
+    layers: number[];
+    bark: number;
+    acacia: number[];
+    palmBark: number;
+    palm: number[];
+    cactus: number[];
+    cactusFlower: number[];
+    pillar: number[];
+  };
   /** The bridges, if they are not of wood. */
   bridge?: { deck: number; rail: number };
 }
@@ -109,30 +125,43 @@ const LOOKS: Record<Exclude<Zone['id'], 'mixed'>, ZoneLook> = {
   },
   average: {
     ...PLAIN_LOOK,
-    sky: 0xf1cf9d,
-    fogNear: 60,
-    fogFar: 210,
-    skyLight: 0xffe9c9,
-    groundLight: 0x6b5a2f,
-    skyPower: 1.25,
-    sun: 0xffc27a,
+    sky: 0xf6d9ae,
+    fogNear: 75,
+    fogFar: 235,
+    skyLight: 0xffeed6,
+    groundLight: 0xa8683c,
+    skyPower: 1.35,
+    sun: 0xffd9a0,
     sunPower: 2.4,
-    sunAt: [44, 32, 14],
-    grass: 0xa8a44c,
-    lush: 0x86913f,
-    dry: 0xc9a14e,
-    rock: 0x8d7f6c,
-    water: 0x4d8799,
-    waterShine: 0xffdcae,
-    trunk: 0x5e4029,
-    blossom: [0xe8b23a, 0xdd8a2c, 0xf0c552],
-    leaves: [0xc2562a, 0xd98a2b, 0x8f3f24, 0x7d8a35],
-    bush: 0x6d6a2a,
-    boulder: 0x8d8375,
-    tuft: 0xb39a45,
-    veil: 0xeed9b8,
-    map: { land: [176, 160, 78], water: [77, 135, 153], tree: 'rgba(160,70,25,0.55)' },
-    air: { colors: [0xd98a2b, 0xc2562a, 0xe8b23a], fall: 0.9, size: 0.17, count: 150 },
+    sunAt: [44, 36, 14],
+    grass: 0xe6c088,
+    lush: 0xdcb074,
+    dry: 0xdfa468,
+    rock: 0xb3603a,
+    mud: 0xb3603a,
+    bed: 0x8a4a2e,
+    trunk: 0x7a5a3c,
+    // (The colours on the maps: what they look like is in `desert`.)
+    blossom: [0x5f8a4a],
+    leaves: [0x7f9440],
+    bush: 0x8f9a5c,
+    bushes: [0x8f9a5c, 0xa3a566, 0x7d8c50, 0xb3a45c],
+    boulder: 0xb96a42,
+    tuft: 0xb5a14c,
+    veil: 0xf3dfc0,
+    map: { land: [218, 172, 104], water: [104, 46, 30], tree: 'rgba(80,115,45,0.6)' },
+    air: { colors: [0xf0cf98, 0xe3b476], fall: 0.12, size: 0.07, count: 170 },
+    desert: {
+      oasis: 0x9aa64c,
+      layers: [0xcf7a48, 0xe6b27a, 0xc06a40],
+      bark: 0x8c6a4a,
+      acacia: [0x7f9440, 0x6d8538, 0x8f9e48],
+      palmBark: 0x9a7650,
+      palm: [0x5f9a42, 0x74a84a, 0x528a3e],
+      cactus: [0x5f8f52, 0x6d9a58, 0x54824c],
+      cactusFlower: [0xff8fb0, 0xffe08a, 0xffffff],
+      pillar: [0xb85a34, 0xdd9560, 0xa04a2c],
+    },
   },
   warzone: {
     ...PLAIN_LOOK,
@@ -171,12 +200,15 @@ const LOOKS: Record<Exclude<Zone['id'], 'mixed'>, ZoneLook> = {
 export const lookOf = (zone: Zone): ZoneLook => LOOKS[zone.id === 'mixed' ? 'average' : zone.id];
 
 /** The looks of the zones at this x, with their shares: near a border, of both (see World.mixAt). */
-export function looksAt(w: World, x: number): { look: ZoneLook; weight: number }[] {
-  return w.mixAt(x).map(({ strip, weight }) => ({ look: lookOf(w.strips[strip]), weight }));
+export function looksAt(w: World, x: number): { look: ZoneLook; zone: Zone; weight: number }[] {
+  return w.mixAt(x).map(({ strip, weight }) => ({ look: lookOf(w.strips[strip]), zone: w.strips[strip], weight }));
 }
 
 /** How much of the streams at x is lava: all or none of it, but for near a border with a zone that has none. */
 export const lavaShare = (w: World, x: number): number => looksAt(w, x).reduce((sum, m) => sum + (m.look.lava ? m.weight : 0), 0);
+
+/** How much of the land at x is desert. */
+export const desertShare = (w: World, x: number): number => looksAt(w, x).reduce((sum, m) => sum + (m.look.desert ? m.weight : 0), 0);
 
 /** One of the zones' looks at x, for a single thing there: near a border drawn by share, so the zones fade into each other. */
 export function lookFor(w: World, x: number, rng: Rng): ZoneLook {

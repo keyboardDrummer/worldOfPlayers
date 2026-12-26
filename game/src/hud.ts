@@ -862,7 +862,7 @@ export class Hud {
       prompt =
         me.ride.phase === 'on' ? 'Climbing up…'
         : me.ride.phase === 'off' ? 'Climbing down…'
-        : `${sim.canLeave(ship) ? '<kbd>X</kbd> climbs down' : '<span class="warn">water below: you cannot climb down</span>'} · ` +
+        : `${sim.canLeave(ship) ? '<kbd>X</kbd> climbs down' : `<span class="warn">${sim.world.streamKindAt(ship.pos.x)} below: you cannot climb down</span>`} · ` +
           `${me.ride.seat === 'driver' ? 'you steer, so you cannot shoot' : 'you can shoot from here'} · ` +
           `the zeppelin lasts ${left < 60 ? `<span class="warn">${fmt(left)}</span>` : fmt(left)}, or ${ship.hp <= ZEPPELIN_HP / 3 ? `<span class="warn">${ship.hp}</span>` : ship.hp} more hit${ship.hp === 1 ? '' : 's'}`;
     } else if (!me.ritual && !this.placing && !this.shopOpen()) {

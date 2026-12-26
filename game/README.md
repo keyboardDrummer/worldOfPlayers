@@ -92,7 +92,7 @@ The three zones of the [designer guide](../designerGuide.md#zones) are separate 
 
 | | Start | Average | Warzone |
 | --- | --- | --- | --- |
-| Look | A bright spring day: blossom, petals, clouds | An autumn afternoon with falling leaves | A frozen forest: fog, snow, ice crystals and rivers of lava |
+| Look | A bright spring day: blossom, petals, clouds | A desert cut by deep canyons, with green oases of acacias and palms, cacti and pillars of red rock | A frozen forest: fog, snow, ice crystals and rivers of lava |
 | Flower blooms / pigeon shoots / keep-up fields / hidden crowns | 3 / 3 / 3 / 2 | 1 / 1 / 3 / 4 | 1 / 1 / 1 / 4 |
 | Devil / angel / survival totems | none | 1 / 1 / 1 | 5 (for packs) / 0 / 1 |
 | Solo safe games pay (flower hunt, pigeon shoot) | ×1 | ×1.5 | ×3 |
@@ -391,7 +391,7 @@ Players build roads (`src/sim/roads.ts`) out of waypoints, which are buildings l
 | A road is faster | 25% (`ROAD_SPEED`) for all the living, on foot and by bike, not while sneaking |
 | Price | A waypoint 30 coins, plus 1 coin per meter of road to each waypoint it is connected to (at most 60 m away, anyone's). While placing, digits turn the road to each waypoint in reach on and off |
 | Curves | A road leaves a waypoint along the closest of its four ways, so turning the waypoint shapes the curve, and bends around trees and boulders. Dense woods stop it |
-| Rivers | A road cannot cross one, unless a bridge is close to its way: then it goes over that |
+| Rivers and canyons | A road cannot cross one, unless a bridge is close to its way: then it goes over that |
 | Coming down | 3 hits on the signpost, or no upkeep left; its roads go with it. Storms do a waypoint no harm. A devil gets +15 |
 | Upkeep | A waypoint uses 1 coin every 20 s (`UPKEEP_EVERY`), after the first 5 minutes (`UPKEEP_FREE`), which are in its price. Without coins it falls apart; its owner and whoever paid are warned a minute before. The rules are in `src/sim/rules/waypoints.ts` |
 | Paying ahead | E on a waypoint: anyone alive, for anyone's, as much as they like. Each tick uses a coin of a random player who still has some in it |
@@ -553,6 +553,7 @@ bird in flight, and it takes up to 0.8 s extra to line up the next one, so human
   - `nav.ts`: A* path finding for AI players.
   - `roster.ts`: the AI players.
 - `src/render/view.ts`: three.js scene. Flowers are drawn only if your character can perceive them, shops only while you are a ghost.
+- `src/render/zoneLooks.ts`: what each zone looks like; `src/render/lava.ts`: the rivers of Frozen Hell; `src/render/canyon.ts`, `src/render/desert.ts`: the canyons and plants of Midland. Only looks: streams, trees and bushes are the same to the rules in every zone.
 - `src/render/cosmetics.ts`: the 3D models of the clothes, and the item pictures in the shop.
 - `src/friends.ts`: your friend code, your friends, and the tags the game knows players by.
 - `src/shop.ts`, `src/wardrobe.ts`: the shop's inventory panel, and saving coins and clothes in the browser.

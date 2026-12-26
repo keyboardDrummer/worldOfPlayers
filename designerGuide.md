@@ -171,7 +171,7 @@ Circumstances that create the zones:
 | **Arrival**: who comes here? | New players appear here | Players passing through, or looking for more | Only those who chose the long walk |
 | **Reasons to kill**: which totems are near? | None, no totem here asks you to fight | Angel totems, and a few devil and survival totems | Devil and survival totems |
 | **Weapons**: how far is a shack? | Far | A walk away | Close |
-| **Terrain**: can you see it coming? | Open meadows with long views and many ways out | Scattered woods and streams | Dense woods, ravines, and bridges that everyone must cross |
+| **Terrain**: can you see it coming? | Open meadows with long views and many ways out | Desert with scattered groves, and canyons to go around | Dense woods, ravines, and bridges that everyone must cross |
 | **Coming back**: what does death cost? | Revival and judge totems are close, so victims return quickly, and for revenge | Some walking | Revival totems are far away, so death is very annoying |
 
 Loot is the most important one. If games pay out something you have to carry back to the start to make it yours, high payouts by themselves make the warzone dangerous, and the way home becomes part of the risk. The roads between the zones then get their own robbers and escorts.

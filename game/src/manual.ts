@@ -335,7 +335,7 @@ export const MANUAL_SECTIONS: { id: string; title: string; html: () => string }[
         <li>Game spots are on your map. Totems are not: they are hidden around the land, and you have to find them
         (or sense them, see <i>Quests</i>). Once found, a totem stays on your map until you come back and it has moved.</li>
         <li>After a game ends, its spot moves somewhere else.</li>
-        <li>Streams, of water or lava, can only be crossed at bridges, and hills slow you down.</li>
+        <li>Streams, of water or lava, and canyons can only be crossed at bridges, and hills slow you down.</li>
         <li>The world has no edge: walk off one side and you come back in on the other.</li>
       </ul>
       <h4>Reading the screen</h4>
@@ -398,7 +398,7 @@ export const MANUAL_SECTIONS: { id: string; title: string; html: () => string }[
         Only <b>sprint boots</b> keep their grip, so only they let you dart out of a circle in time. Each bolt leaves a piece of
         <b>lightning glass</b> where it lands: walk over it for ◉ ${COINS_PER_GLASS}, before it crumbles ${r1(GLASS_SECONDS)} s later.
         You can pull a storm somewhere else: see <i>Storm kites</i>.</li>
-        <li><b>The land</b>: open and gentle in the Meadows; steep, densely wooded and with few bridges in Frozen Hell, where the streams are lava.</li>
+        <li><b>The land</b>: open and gentle in the Meadows; a desert with green oases in Midland, cut by canyons where the streams would be (you cannot fall in, nor jump across); steep, densely wooded and with few bridges in Frozen Hell, where the streams are lava.</li>
       </ul>`,
   },
   {

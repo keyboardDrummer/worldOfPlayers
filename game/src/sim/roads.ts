@@ -189,7 +189,7 @@ export function planRoad(w: World, a: RoadEnd, b: RoadEnd, buildings: readonly S
   for (let i = 1; i < points.length; i++) length += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
   const solid = buildings.filter((s) => !isWaypoint(s.kind)).map(shackBody);
   const problem = river
-    ? 'a river is in the way'
+    ? `a ${w.streamKindAt((from.x + to.x) / 2) === 'canyon' ? 'canyon' : 'river'} is in the way`
     : points.some((p) => w.obstaclesNear(wrap(p), 0.5).length > 0)
       ? 'trees or rocks are in the way'
       : points.some((p) => solid.some((s) => within(s.pos, p, s.radius + ROAD_HALF_WIDTH - 0.3)))

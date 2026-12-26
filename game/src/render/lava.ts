@@ -5,13 +5,22 @@
 import * as THREE from 'three';
 import { Rng } from '../sim/math';
 import { Stream, STREAM_HALF_WIDTH, World } from '../sim/world';
-import { lavaShare } from './zoneLooks';
+import type { StreamKind } from '../sim/zones';
+import { falls } from './canyon';
+import { looksAt } from './zoneLooks';
 
 /** How far to the side of a stream's course its surface is drawn: a little into the banks. */
 export const SURFACE_HALF_WIDTH = STREAM_HALF_WIDTH + 0.8;
 /** About how many meters of river the noise covers before it repeats. */
 const NOISE_LENGTH = 14;
 const SPARKS_PER_POINT = 3;
+
+/** How hot the lava is at x: near a border with a zone that has water, it cools down. (A canyon does not cool it.) */
+function heat(w: World, x: number): number {
+  const mix = looksAt(w, x).filter((m) => m.zone.streams !== 'canyon');
+  const all = mix.reduce((sum, m) => sum + m.weight, 0);
+  return mix.reduce((sum, m) => sum + (m.look.lava ? m.weight : 0), 0) / (all || 1);
+}
 
 export class Lava {
   readonly group = new THREE.Group();
@@ -24,20 +33,25 @@ export class Lava {
       const eastWest = Math.abs(s.points[last].x - s.points[0].x) > Math.abs(s.points[last].z - s.points[0].z);
       // The noise fits a whole number of times (an even one: it is also drawn at half the size) along the river, so its ends meet.
       const repeats = 2 * Math.round((eastWest ? w.sizeX : w.sizeZ) / NOISE_LENGTH / 2);
-      for (const part of streamParts(w, s, true)) {
+      for (const part of streamParts(w, s, 'lava')) {
         const geo = ribbon(part.points, part.height);
         const uv: number[] = [];
         const hotness: number[] = [];
         part.points.forEach((p, i) => {
           const along = ((part.from + i) / last) * repeats;
           uv.push(0, along, (2 * SURFACE_HALF_WIDTH) / NOISE_LENGTH, along);
-          const share = lavaShare(w, p.x);
+          const share = heat(w, p.x);
           hotness.push(share, share);
         });
         geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         geo.setAttribute('share', new THREE.Float32BufferAttribute(hotness, 1));
-        this.group.add(new THREE.Mesh(geo, mat));
+        this.group.add(new THREE.Mesh(keepKind(w, geo, 'lava'), mat));
       }
+    }
+    const fall = falls(w, 'lava', NOISE_LENGTH, (2 * SURFACE_HALF_WIDTH) / NOISE_LENGTH);
+    if (fall) {
+      fall.setAttribute('share', new THREE.Float32BufferAttribute(new Array(fall.getAttribute('position').count).fill(1), 1));
+      this.group.add(new THREE.Mesh(fall, mat));
     }
     this.group.add(this.sparks(w, fogNear, fogFar, dot));
   }
@@ -108,7 +122,7 @@ export class Lava {
     const palette = [0xff7a2a, 0xffb04a, 0xff5a1a].map((c) => new THREE.Color(c));
     for (const s of w.streams) {
       s.points.forEach((p, i) => {
-        if (lavaShare(w, p.x) < 0.75) return;
+        if (w.streamKindAt(p.x) !== 'lava' || heat(w, p.x) < 0.75) return;
         for (let k = 0; k < SPARKS_PER_POINT; k++) {
           at.push(p.x + rng.range(-2.2, 2.2), s.waterY[i], p.z + rng.range(-2.2, 2.2));
           palette[rng.int(0, palette.length)].toArray(colors, colors.length);
@@ -152,19 +166,59 @@ export class Lava {
   }
 }
 
-/** The stretches of a stream that are lava, or those that are water; `from` is where each starts along it. In a world of one zone: all of it or nothing. */
-export function streamParts(w: World, s: Stream, lava: boolean): { from: number; points: Stream['points']; height: number[] }[] {
+/**
+ * The stretches of a stream of one kind; `from` is where each starts along it. In a world of one zone: all of it or nothing.
+ * Elsewhere they run on a little way into the next zone: cut them off at the border with keepKind.
+ */
+export function streamParts(w: World, s: Stream, kind: StreamKind): { from: number; points: Stream['points']; height: number[] }[] {
   const parts: { from: number; points: Stream['points']; height: number[] }[] = [];
-  const is = s.points.map((p) => lavaShare(w, p.x) >= 0.5 === lava);
-  for (let i = 0; i < is.length; i++) {
-    if (!is[i]) continue;
+  const is = s.points.map((p) => w.streamKindAt(p.x) === kind);
+  const near = is.map((_, i) => [-2, -1, 0, 1, 2].some((k) => is[i + k]));
+  for (let i = 0; i < near.length; i++) {
+    if (!near[i]) continue;
     const from = i;
-    while (i + 1 < is.length && is[i + 1]) i++;
-    // (One point further, to where the next stretch starts.)
-    const to = Math.min(i + 2, is.length);
-    parts.push({ from, points: s.points.slice(from, to), height: s.waterY.slice(from, to) });
+    while (i + 1 < near.length && near[i + 1]) i++;
+    parts.push({ from, points: s.points.slice(from, i + 1), height: s.waterY.slice(from, i + 1) });
   }
   return parts;
+}
+
+/** What is left of a shape in the zones with streams of this kind: cut off along the borders. */
+export function keepKind(w: World, geo: THREE.BufferGeometry, kind: StreamKind): THREE.BufferGeometry {
+  if (!w.mixed) return geo;
+  const flat = geo.index ? geo.toNonIndexed() : geo;
+  const names = Object.keys(flat.attributes);
+  const sizes = names.map((n) => flat.getAttribute(n).itemSize);
+  const out: number[][] = names.map(() => []);
+  // A corner is all its attributes in a row; x comes first.
+  const offset = sizes.map((_, i) => sizes.slice(0, i).reduce((a, b) => a + b, 0));
+  const xAt = offset[names.indexOf('position')];
+  const corner = (i: number) => names.flatMap((n, a) => Array.from({ length: sizes[a] }, (_, c) => flat.getAttribute(n).array[i * sizes[a] + c]));
+  /** The part of a polygon on one side of a line of constant x. */
+  const side = (poly: number[][], x: number, sign: number) =>
+    poly.flatMap((p, i) => {
+      const q = poly[(i + 1) % poly.length];
+      const [dp, dq] = [(p[xAt] - x) * sign, (q[xAt] - x) * sign];
+      const here = dp >= 0 ? [p] : [];
+      return dp >= 0 === dq >= 0 ? here : [...here, p.map((c, k) => c + ((q[k] - c) * dp) / (dp - dq))];
+    });
+  for (let i = 0; i < flat.getAttribute('position').count; i += 3) {
+    let rest = [corner(i), corner(i + 1), corner(i + 2)];
+    const xs = rest.map((p) => p[xAt]);
+    const strip = (x: number) => Math.round(x / w.stripWidth);
+    for (let k = strip(Math.min(...xs)); k <= strip(Math.max(...xs)); k++) {
+      const border = (k + 0.5) * w.stripWidth;
+      const poly = side(rest, border, -1);
+      rest = side(rest, border, 1);
+      if (poly.length < 3 || w.streamKindAt(k * w.stripWidth) !== kind) continue;
+      for (let c = 2; c < poly.length; c++) {
+        for (const p of [poly[0], poly[c - 1], poly[c]]) out.forEach((list, a) => list.push(...p.slice(offset[a], offset[a] + sizes[a])));
+      }
+    }
+  }
+  const cut = new THREE.BufferGeometry();
+  names.forEach((n, a) => cut.setAttribute(n, new THREE.Float32BufferAttribute(out[a], sizes[a])));
+  return cut;
 }
 
 /** A strip along a stream's course, at the height of its surface. */

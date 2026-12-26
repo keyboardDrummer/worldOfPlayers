@@ -14,7 +14,12 @@ import {
   wrapX,
   wrapZ,
 } from './math';
-import { PLAIN, Terrain, Zone } from './zones';
+import {
+  PLAIN,
+  StreamKind,
+  Terrain,
+  Zone,
+} from './zones';
 
 /**
  * A procedurally generated landscape: rolling hills, streams with bridges,
@@ -220,6 +225,11 @@ export class World {
   /** The zone a spot is in: what its games pay, and what bots do there. */
   zoneAt(p: Vec2): Zone {
     return this.strips[this.stripAt(p)];
+  }
+
+  /** What is in the streams at this x: that of the zone there. */
+  streamKindAt(x: number): StreamKind {
+    return this.zoneAt(v(x, 0)).streams ?? 'water';
   }
 
   /**
@@ -570,7 +580,7 @@ export class World {
     return this.streamDistAt(p) < STREAM_HALF_WIDTH + 0.8 ? Math.max(ground, this.waterLevelAt(p)) : ground;
   }
 
-  /** Players cannot walk into streams, except over bridges. (There is no edge: the map wraps around.) */
+  /** Players cannot walk into streams (water, lava or a canyon), except over bridges. (There is no edge: the map wraps around.) */
   blocked(p: Vec2) {
     return this.isWater(p) && !this.bridgeAt(p);
   }

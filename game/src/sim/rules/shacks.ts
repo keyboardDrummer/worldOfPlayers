@@ -153,7 +153,7 @@ export class ShackRules extends OnSim {
     let hi = lo;
     for (let i = 0; i < 8; i++) {
       const q = add(c, scale(fromHeading((i * Math.PI) / 4), clear));
-      if (w.isWater(q)) return 'too close to the water';
+      if (w.isWater(q)) return `too close to the ${w.streamKindAt(q.x)}`;
       lo = Math.min(lo, w.groundAt(q));
       hi = Math.max(hi, w.groundAt(q));
     }

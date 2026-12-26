@@ -87,7 +87,7 @@ export const waypoint = building({
       <li>While you place one, every waypoint in reach shows a digit and the price of a road to it: press the digit to turn that road on or off.
       The nearest is on to begin with. You can connect to anyone's waypoints. After placing one you go on with the next; <kbd>X</kbd> stops.</li>
       <li>Roads <b>curve</b>. They leave a waypoint along one of its four ways, so turning it bends the road, and they bend around trees and rocks by themselves.</li>
-      <li>A road <b>cannot go through a river</b>, but it takes a bridge that is close to its way.</li>
+      <li>A road <b>cannot go through a river or canyon</b>, but it takes a bridge that is close to its way.</li>
       <li>A waypoint is brought down like a shack: ${SHACK_HP} hits (on its signpost). <b>All its roads go with it.</b> It pays a devil +${COINS_PER_WAYPOINT}. Storms do it no harm.</li>
       <li>A waypoint needs <b>upkeep</b>: 1 coin every ${UPKEEP_EVERY} s, after the first ${clock(UPKEEP_FREE)} minutes, which are in its price. When there is nothing left to pay it with, it falls apart.</li>
       <li>Stand on one and press <kbd>E</kbd> to <b>pay ahead</b>, as much as you like, for anyone's waypoint. Several players can pay for the same one: each coin it uses comes from a random one of them.</li>

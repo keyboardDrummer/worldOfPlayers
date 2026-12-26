@@ -13,9 +13,9 @@ small, .small { color: #56644d; font-size: 12px; }
 #menu input, #menu select { font: inherit; padding: 4px 6px; border: 1px solid #bbb; border-radius: 6px; }
 #menu { transition: background 0.3s; }
 #menu[data-zone=start] { background: linear-gradient(#9edcff, #8fd05a); }
-#menu[data-zone=average] { background: linear-gradient(#f1cf9d, #b0803a); }
+#menu[data-zone=average] { background: linear-gradient(#f6d9ae, #b3603a); }
 #menu[data-zone=warzone] { background: linear-gradient(#9db8de, #dce8f5 70%, #ff7a2a 92%, #b52a0c); }
-#menu[data-zone=mixed] { background: linear-gradient(90deg, #b0803a, #8fd05a 35%, #b0803a 65%, #9db8de 90%, #ff7a2a); }
+#menu[data-zone=mixed] { background: linear-gradient(90deg, #c98048, #8fd05a 35%, #c98048 65%, #9db8de 90%, #ff7a2a); }
 #zones { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0 14px; }
 #menu #zones .zone { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; padding: 10px; border-radius: 10px; border: 3px solid transparent; background-origin: border-box; cursor: pointer; font-size: 13px; line-height: 1.35; }
 #zones .zone input { position: absolute; opacity: 0; pointer-events: none; }
@@ -24,7 +24,7 @@ small, .small { color: #56644d; font-size: 12px; }
 #menu #zones .zone:has(input:checked) { border-color: #b43c78; }
 #zones .zone:has(input:focus-visible) { outline: 2px solid #1c4e80; outline-offset: 2px; }
 #zones .start { background: linear-gradient(#d6f1ff, #cdeeb0); color: #22401c; }
-#zones .average { background: linear-gradient(#fbe7c6, #e9bd78); color: #4a2f10; }
+#zones .average { background: linear-gradient(#fbe7c6, #e6a573); color: #4a2410; }
 #zones .warzone { background: linear-gradient(#e6f1ff, #b4cfea 78%, #ff9a50); color: #1d2c44; }
 #zones .mixed { background: linear-gradient(90deg, #e9bd78, #cdeeb0 35%, #e9bd78 65%, #b4cfea); color: #2a1a0c; }
 @media (max-width: 560px) { #zones { grid-template-columns: 1fr; } }

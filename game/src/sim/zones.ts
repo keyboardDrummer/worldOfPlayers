@@ -15,6 +15,9 @@ export type WorldId = ZoneId | 'mixed';
 /** The types of games, from the designer guide. */
 export type GameType = 'soloSafe' | 'cooperativeSafe' | 'competitiveSafe' | 'competitiveRisky' | 'competitiveDangerous';
 
+/** What is in the streams. To the rules they are all alike: nobody can cross them, but over a bridge. */
+export type StreamKind = 'water' | 'lava' | 'canyon';
+
 /** The shape of the land. */
 export interface Terrain {
   /** Height of the hills, against the usual. */
@@ -72,6 +75,8 @@ export interface Zone {
   /** One of a kind for this many players is enough there, for the kinds where that is not the usual number (playersPer in ../buildings). */
   playersPer?: Partial<Record<ShackKind, number>>;
   terrain: Terrain;
+  /** What the streams are there. Left out: water. */
+  streams?: StreamKind;
   /**
    * A world of several zones: squares side by side from west to east, each as big as halfSize says, so that the world
    * is one square north-south (each zone runs all the way round that way) and as many squares long east-west. The first is centered on the start (x = 0); east of the last comes the first again.
@@ -133,7 +138,7 @@ export const ZONES: (Zone & { id: ZoneId })[] = [
     id: 'average',
     name: 'Midland',
     title: 'Midland',
-    blurb: 'Autumn woods and streams, and one big roaming storm cloud. Safe games that pay more, crowns whose coins others can take, and the odd devil, angel and survival.',
+    blurb: 'Desert cut by deep canyons, with green oases, and one big roaming storm cloud. Safe games that pay more, crowns whose coins others can take, and the odd devil, angel and survival.',
     danger: 'You can be robbed, and killed; mind the lightning',
     multiplier: { soloSafe: 1.5, cooperativeSafe: 1.5, competitiveSafe: 1.5, competitiveRisky: 1, competitiveDangerous: 1 },
     games: { blooms: 1, mushrooms: 2, herds: 2, shootSpots: 1, ballFields: 3, crowns: 4 },
@@ -150,6 +155,7 @@ export const ZONES: (Zone & { id: ZoneId })[] = [
     // More shops than usual, for more than one village: about as many as still pay.
     playersPer: { boots: 10, melee: 10, ranged: 13, fun: 20 },
     terrain: USUAL_LAND,
+    streams: 'canyon',
   },
   {
     id: 'warzone',
@@ -173,6 +179,7 @@ export const ZONES: (Zone & { id: ZoneId })[] = [
     // Four of each for 40 players, and two markets: villages to raid. They pay there.
     playersPer: { boots: 10, melee: 10, ranged: 10, fun: 20 },
     terrain: { hills: 1.3, boulders: 420, trees: 1500, grove: 0.95, open: 0.2, blossom: 0, bridgeEvery: 85 },
+    streams: 'lava',
   },
 ];
 
@@ -190,7 +197,7 @@ export const MIXED: Zone & { id: 'mixed' } = {
   id: 'mixed',
   name: 'Mixed',
   title: 'Mixed world',
-  blurb: 'All three zones side by side, without borders: autumn woods on either side of the Meadows, and Frozen Hell beyond them.',
+  blurb: 'All three zones side by side, without borders: desert and canyons on either side of the Meadows, and Frozen Hell beyond them.',
   danger: 'Safe in the Meadows, deadly at the far side',
   // Half of each zone's square (see World: the mixed world is as many squares long east-west).
   halfSize: 160,
